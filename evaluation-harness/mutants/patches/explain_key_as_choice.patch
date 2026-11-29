@@ -1,0 +1,13 @@
+diff --git a/app/src/study_assistant/api/exams.py b/app/src/study_assistant/api/exams.py
+index d862433..102ff01 100644
+--- a/app/src/study_assistant/api/exams.py
++++ b/app/src/study_assistant/api/exams.py
+@@ -180,7 +180,7 @@ def exams_router(
+             # The session outlived its course: an operator took the course off the list of served courses.
+             raise HTTPException(status_code=404, detail=f"No course '{wrong.course_id}' is served by this app")
+         try:
+-            explanation = await explainer.explain(course, wrong.item, wrong.selected)
++            explanation = await explainer.explain(course, wrong.item, wrong.item.keys)
+         except CourseNotSearchableError as exc:
+             return _failed(request, 409, "course_not_searchable", str(exc))
+         except EmbeddingServiceRequestError as exc:

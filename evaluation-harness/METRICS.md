@@ -1139,7 +1139,83 @@ where:
   counted apart as of unknown cost, never as 0. The asks answered from recordings are summed apart too, at the same
   listed prices: what the run would have cost without them.
 
+## Judge agreement
+
+Code: [`src/evalharness/stats/agreement.py`](src/evalharness/stats/agreement.py) (the numbers),
+[`src/evalharness/judge/agreement.py`](src/evalharness/judge/agreement.py) (the judged run and its report),
+[`src/evalharness/judge/record.py`](src/evalharness/judge/record.py) (the judge record).
+
+A judge model answers every check of a rubric with yes or no for each case of a labelled set. For one check, its
+answers are compared with the reference labels of the same cases. "No" is the answer that reports a defect.
+
+**Confusion counts**, $a$, $b$, $c$, $d$ — how the two answers of a case combine:
+
+| | judge "no" | judge "yes" |
+|---|---|---|
+| label "no" | $a$ (both "no") | $b$ (missed) |
+| label "yes" | $c$ (false alarm) | $d$ (both "yes") |
+
+**Recall on "no"**, $R$ — the share of the labels' defects the judge also reported; **precision on "no"**, $P$ —
+the share of the judge's reported defects the labels confirm:
+
+```math
+R = \frac{a}{a + b} \qquad P = \frac{a}{a + c}
+```
+
+where
+
+- $a$ — the cases both call "no";
+- $b$ — the cases the labels call "no" and the judge "yes": defects the judge missed;
+- $c$ — the cases the judge calls "no" and the labels "yes": false alarms;
+- $R$ has no value when the labels hold no "no" ($a + b = 0$), $P$ none when the judge gave no "no" ($a + c = 0$).
+
+**Cohen's kappa**, $\kappa$ — the agreement of the two beyond what they would reach by chance:
+
+```math
+p_o = \frac{a + d}{n} \qquad p_e = \frac{(a + b)(a + c) + (c + d)(b + d)}{n^{2}} \qquad \kappa = \frac{p_o - p_e}{1 - p_e}
+```
+
+where
+
+- $n = a + b + c + d$ — the cases judged in the first run;
+- $p_o$ — the observed agreement: the share of cases with the same answer from both;
+- $p_e$ — the chance agreement: the share two raters would reach if each gave "no" as often as it did, but
+  independently of the other; $(a + b)(a + c)$ counts the chance "no" pairs and $(c + d)(b + d)$ the chance "yes"
+  pairs;
+- $a$, $b$, $c$, $d$ — the confusion counts above.
+
+$\kappa = 1$ is full agreement, $\kappa = 0$ what chance alone gives; a judge that answers "yes" to everything has
+$\kappa = 0$ however high $p_o$ is. $\kappa$ has no value when $p_e = 1$, i.e. both gave one and the same answer to
+every case. Its 95 % interval is a percentile bootstrap: the cases are resampled with replacement 9,999 times,
+each with both its answers, and $\kappa$ is computed again; the interval is the range from the 2.5th to the 97.5th
+percentile of these values. A resample in which $\kappa$ has no value is left out, and the share of such resamples
+is printed: a large share means "no" is too rare for the interval to be trusted. When the two never differ, every
+resample gives 1 and no interval is printed, because a range of zero width would claim a certainty the sample
+does not give.
+
+**Stable share**, $s$ — the share of cases whose verdict on the check was the same in every run of the judge:
+
+```math
+s = \frac{1}{|C^{*}|} \sum_{i \in C^{*}} \mathbf{1}\bigl[\, |\{ j_{i,1}, \dots, j_{i,m} \}| = 1 \,\bigr]
+```
+
+where
+
+- $`C^{*}`$ — the cases judged in every run (a failed judge call is not a verdict); $`|C^{*}|`$ — their number;
+- $j_{i,r}$ — the judge's answer for case $i$ in run $r$;
+- $`\{ j_{i,1}, \dots, j_{i,m} \}`$ — the different answers case $i$ got; one means it was stable;
+- $m$ — the number of runs; with one run $s$ is not measured;
+- $\mathbf{1}[\dots]$ — 1 when the condition in the brackets is true, otherwise 0.
+
+$s$ is printed with its Wilson interval. A case the judge failed on in the first run is left out of the confusion
+counts and named in the report; it is never counted as "no". The numbers of the reported part of a labelled set are
+kept in the judge record together with the judge's model, the rubric version, a fingerprint of the message the judge
+is sent and the hash of the labels file.
+
 ## Changes
+
+- **2026-11-29 — judge agreement.** New: confusion counts of a judge against reference labels, recall and precision
+  on "no", Cohen's kappa with a bootstrap interval, and the share of verdicts that stay the same between runs.
 
 - **2026-11-21 — experiment report.** New: precision and recall of a failure label over asks, and the paid cost of an
   experiment apart from the asks answered from recordings (a record prices a recorded reply at the listed price).

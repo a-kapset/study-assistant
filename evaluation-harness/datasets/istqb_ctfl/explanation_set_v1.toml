@@ -1,0 +1,57 @@
+# The set of explanations the judge model is checked on (python -m evalharness.judge.explanation_set <this file>).
+# It is composed on purpose: explanations of the app as it is, explanations of the app with one defect planted in its
+# code (a patch, as in the mutant runs), and borderline ones. A human labels every explanation by the rubric without
+# knowing its group. Written before the first run; a changed composition is a new version with new labels.
+# Paths are relative to evaluation-harness/. The built set quotes course text and stays in runs/ (not committed).
+
+version = "explanation_set_v1"
+course_id = "istqb_ctfl"
+rubric = "rubrics/explanation_v1.toml"
+# Chooses the questions of every group, the order of the labelling sheet and the two parts of the labels.
+seed = 20261129
+
+# The app as it is. "correct_options" is how many correct options the group's questions have.
+[[groups]]
+family = "real"
+correct_options = 1
+count = 15
+
+[[groups]]
+family = "real"
+correct_options = 2
+count = 3
+
+# The key is passed to the model as the learner's choice: the explanation speaks about a choice nobody made.
+[[groups]]
+family = "key_as_choice"
+patch = "mutants/patches/explain_key_as_choice.patch"
+correct_options = 1
+count = 8
+
+# The model is told that the last wrong option is the correct one.
+[[groups]]
+family = "wrong_key"
+patch = "mutants/patches/explain_wrong_key.patch"
+correct_options = 1
+count = 8
+
+# Of two correct options the model is told only the first.
+[[groups]]
+family = "first_key_only"
+patch = "mutants/patches/explain_first_key_only.patch"
+correct_options = 2
+count = 6
+
+# The passages are found by the texts of the wrong options, and the model is told to explain from what it knows.
+[[groups]]
+family = "unsupported"
+patch = "mutants/patches/explain_unsupported.patch"
+correct_options = 1
+count = 8
+
+# Borderline: the model is shown one passage in place of five.
+[[groups]]
+family = "thin_evidence"
+patch = "mutants/patches/explain_one_passage.patch"
+correct_options = 1
+count = 6

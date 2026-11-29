@@ -1,26 +1,19 @@
 """The OpenAI Responses API as the proxy sees it; the only proxy file that knows OpenAI's field names."""
 
 import json
-from dataclasses import dataclass
+from collections.abc import Mapping
 
 from pydantic import BaseModel, ValidationError
 
 from evalharness.proxy.faults import FaultKind
 from evalharness.proxy.prices import TokenUsage
+from evalharness.proxy.surfaces import ReplyFacts
 
 SURFACE = "openai_responses"
 PROVIDER = "openai"
 ROUTE = "/v1/responses"
 # Joined to the upstream address, which already ends in /v1.
 UPSTREAM_PATH = "/responses"
-
-
-@dataclass(frozen=True)
-class ReplyFacts:
-    """What the ledger needs from a successful reply."""
-
-    model_returned: str
-    usage: TokenUsage | None
 
 
 class _InputDetails(BaseModel):
@@ -60,6 +53,14 @@ class _Request(BaseModel):
 def requested_model(body: bytes) -> str:
     """Return the model a request asks for, as "provider/model", the form the price table uses."""
     return f"{PROVIDER}/{_Request.model_validate_json(body).model}"
+
+
+def upstream_headers(api_key: str, incoming: Mapping[str, str]) -> dict[str, str]:
+    """Return the headers of the call to the provider: the real key in place of the client's placeholder.
+
+    Nothing of the client's headers is kept: this API needs none of them.
+    """
+    return {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
 
 def read_reply(body: bytes) -> ReplyFacts:

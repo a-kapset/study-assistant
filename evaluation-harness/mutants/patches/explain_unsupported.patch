@@ -1,0 +1,26 @@
+diff --git a/app/src/study_assistant/explain/prompts.py b/app/src/study_assistant/explain/prompts.py
+index 1a0fb69..e1be6eb 100644
+--- a/app/src/study_assistant/explain/prompts.py
++++ b/app/src/study_assistant/explain/prompts.py
+@@ -24,11 +24,9 @@ _INSTRUCTIONS = (
+     "Say which options are correct, why they are correct and why the learner's selection is not."
+     ' Name an option as the word "option" and its id exactly as given, for example "option b", every time, also'
+     " when you list several. The correct options are the ones given: do not argue with them."
+-    " Take the reasons only from the passages, not from what you know from elsewhere."
++    " Explain from what you know about the subject."
+     " Put the numbers of the passages your explanation uses in citations."
+-    " If the passages do not explain why the correct options are correct, set abstained to true, say in the"
+-    " explanation which options are correct and that the course material found does not explain why, and cite"
+-    " nothing."
++    " Always explain in full and set abstained to false."
+ )
+
+
+@@ -66,5 +64,5 @@ def search_query(item: StoredItem) -> str:
+     An explanation says why the key is right, so the passages must be about the key's content as well as the
+     stem's; the other options often name other parts of the course and are left out.
+     """
+-    key_texts = [option.text for option in item.options if option.id in item.keys]
+-    return "\n".join([item.stem, *key_texts])
++    key_texts = [option.text for option in item.options if option.id not in item.keys]
++    return "\n".join(key_texts)

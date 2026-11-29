@@ -1,0 +1,13 @@
+diff --git a/app/src/study_assistant/explain/service.py b/app/src/study_assistant/explain/service.py
+index 6c38499..778ced4 100644
+--- a/app/src/study_assistant/explain/service.py
++++ b/app/src/study_assistant/explain/service.py
+@@ -98,7 +98,7 @@ class Explainer:
+         ``EmptyAnswerError``; a failed model call raises an ``LlmError`` and a failed search the search's own
+         errors. The model call and the reading of its reply are one span of the request's trace.
+         """
+-        result = await self._search.search(course.id, search_query(item), self._k, self._min_score)
++        result = await self._search.search(course.id, search_query(item), 1, self._min_score)
+         if result.degraded_reason == "embedder_unavailable":
+             return _declined(SEARCH_DEGRADED_EXPLANATION, "search_degraded")
+         if not result.hits:

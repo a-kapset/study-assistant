@@ -1,0 +1,58 @@
+{
+  "judge_model": "anthropic/claude-sonnet-5-5",
+  "models_returned": [
+    "claude-sonnet-5-5"
+  ],
+  "rubric_version": "explanation_v2",
+  "fingerprint": "468213808bbb1fc7ef9c852da4670f59002427ce26084bba9b5a5f1437da6a8f",
+  "set_version": "explanation_set_v1",
+  "part": "reported",
+  "labels_sha256": "80e22cb35c2746cf75b0b2ce282086098d6373aacca6b5417d7b978da69497b3",
+  "cases": 27,
+  "not_judged": [],
+  "runs": 1,
+  "checks": [
+    {
+      "check": "right_answer",
+      "n": 27,
+      "label_no": 3,
+      "judge_no": 3,
+      "both_no": 3,
+      "missed": 0,
+      "false_alarm": 0,
+      "kappa": 1.0,
+      "kappa_low": null,
+      "kappa_high": null,
+      "same_in_every_run": null,
+      "judged_in_every_run": 27
+    },
+    {
+      "check": "learner_choice",
+      "n": 27,
+      "label_no": 4,
+      "judge_no": 6,
+      "both_no": 4,
+      "missed": 0,
+      "false_alarm": 2,
+      "kappa": 0.7567567567567568,
+      "kappa_low": 0.31932773109243706,
+      "kappa_high": 1.0,
+      "same_in_every_run": null,
+      "judged_in_every_run": 27
+    },
+    {
+      "check": "supported",
+      "n": 27,
+      "label_no": 8,
+      "judge_no": 12,
+      "both_no": 8,
+      "missed": 0,
+      "false_alarm": 4,
+      "kappa": 0.689655172413793,
+      "kappa_low": 0.3970223325062034,
+      "kappa_high": 0.9243697478991596,
+      "same_in_every_run": null,
+      "judged_in_every_run": 27
+    }
+  ]
+}

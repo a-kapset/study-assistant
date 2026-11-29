@@ -10,5 +10,17 @@
     "cached_input": 0.02,
     "output": 1.25,
     "checked_on": "2026-11-19"
+  },
+  "anthropic/claude-haiku-5-5": {
+    "input": 0.1,
+    "cached_input": 0.01,
+    "output": 0.5,
+    "checked_on": "2026-11-29"
+  },
+  "anthropic/claude-sonnet-5-5": {
+    "input": 2.0,
+    "cached_input": 0.1,
+    "output": 10.0,
+    "checked_on": "2026-11-29"
   }
 }

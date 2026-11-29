@@ -18,6 +18,8 @@ Which metamorphic relations are checked, what they change and what they found: [
 - [Starlette](https://www.starlette.io/) and [uvicorn](https://www.uvicorn.org/) for the LLM proxy
 - [SciPy](https://scipy.org/) for the confidence intervals of the evaluation runs (dependency group `eval`, so the
   proxy image does not carry it); `scipy-stubs` for its types
+- [openevals](https://github.com/langchain-ai/openevals) and
+  [langchain-anthropic](https://pypi.org/project/langchain-anthropic/) for the judge model (also in `eval`)
 - [Poetry 2](https://python-poetry.org/) for dependencies and the virtual environment
 - Development: [pytest](https://docs.pytest.org/) with [pytest-asyncio](https://pytest-asyncio.readthedocs.io/),
   [Hypothesis](https://hypothesis.readthedocs.io/) (draws the inputs of the relation tests on search),
@@ -35,8 +37,10 @@ evaluation-harness/
 ├── datasets/               # per course: retrieval gold set declarations (questions stay local), Q&A sets, paraphrase pairs
 ├── mutants/                # per course: the catalogs of defects planted in the running app, the checks they go through,
 │                           # and patches/ for the defects planted in its code
+├── rubrics/                # the checks a judge model and a human labeller both answer, one versioned file each
 ├── runs/                   # the proxy's ledger and, per kind of run, its records, e.g. runs/retrieval/ (not committed)
 ├── cassettes/              # recorded replies of invented courses (committed)
+├── judges/                 # judge records: a judge model with its rubric and its measured agreement with labels
 ├── reports/                # notes and experiment reports from run records: what was measured, how sure, what follows
 ├── Dockerfile              # the image of the LLM proxy
 ├── compose.proxy.yaml      # puts the proxy between the app and its model provider
@@ -54,6 +58,8 @@ evaluation-harness/
 │   ├── mutation/           # mutant runs: catalog, patches of the app's code, proofs of apply and restore, checks,
 │   │                       #   records, kill matrix, the tables of an experiment report
 │   ├── stats/              # confidence intervals, target verdicts, and the change between two runs
+│   ├── judge/              # the judge model: a rubric's checks answered for one explanation of the app, through
+│   │                       #   the LLM proxy; cases for it taken from the running app
 │   ├── proxy/              # the LLM proxy: ledger, recordings, prices, provider failures on request; one module
 │   │                       #   per provider API in surfaces/
 │   ├── stages.py           # what each stage of an ask did, read from its trace (embedding, search, rerank,
@@ -93,6 +99,7 @@ Settings are read from environment variables when a run starts.
 | `EVAL_STACK_ENV_FILE` | `../.env` | The `.env` file the stack under test runs with |
 | `EVAL_DB_HOST` | `127.0.0.1` | Host on which the stack publishes its database port |
 | `EVAL_PROXY_LEDGER_FILE` | `runs/proxy_ledger.jsonl` | The ledger of the LLM proxy on this machine, read by the api tests |
+| `EVAL_JUDGE_MODEL` | `anthropic/claude-haiku-5-5` | The model that judges the app's outputs, as provider/model; called through the LLM proxy |
 | `EVAL_STATEFUL_EXAMPLES` | `100` | How many sequences of calls the state machine test of practice sessions tries |
 
 Values the harness shares with the stack are read from the stack's own `.env` (the repository root's, see
@@ -533,6 +540,63 @@ stack's Jaeger (`JAEGER_PUBLISHED_PORT` in the root `.env`) through its stable q
 trace read too early lacks the stage that ended last. The same trace opens in a browser at
 `http://127.0.0.1:16686/trace/<trace id>`.
 
+## Judge model
+
+Some properties of an explanation cannot be checked by a rule, such as whether its reasons are supported by the
+passages. A judge model answers them: `evalharness.judge` sends it the question, the correct options, the learner's
+choice, the passages the app's model was shown and the explanation, and gets a yes or no with the reasoning first
+for every check of a rubric (`rubrics/explanation_v2.toml`: the right answer is presented, the learner's choice is
+dealt with, every reason is supported). The same rubric text is what a human labeller answers, so the two can be
+compared. A rubric with labels or judged runs is never edited; a changed text is a new version.
+
+The judge is a model of another provider than the app's model (`EVAL_JUDGE_MODEL`), called through the LLM proxy
+on `EVAL_PROXY_PUBLISHED_PORT`, so its calls are in the ledger with their cost and are replayed from recordings. A
+call that fails or a reply that does not answer every check is reported as "not judged", never as a "no".
+
+### The set the judge is checked on
+
+A judge is a model too, so before its verdicts are read it is compared with a human on a set composed on purpose
+(`datasets/<course>/explanation_set_v1.toml`): explanations of the app as it is, explanations of the app with one
+defect planted in its code (a patch from `mutants/patches/`, applied and removed the way a mutant run does it),
+and borderline ones. Every question is used once. Build it on a stack whose proxy records, with a recordings folder
+that is not committed (about 54 paid calls of the app's model, some USD 0.12):
+
+```powershell
+$env:EVAL_PROXY_MODE = "record"; $env:EVAL_PROXY_CASSETTES = "./evaluation-harness/cassettes_local"
+docker compose -f compose.yaml -f evaluation-harness/compose.proxy.yaml up -d --no-deps --wait llm-proxy
+cd evaluation-harness
+poetry run python -m evalharness.judge.explanation_set datasets/istqb_ctfl/explanation_set_v1.toml
+```
+
+It writes three files to `runs/judge/<version>/` (not committed: they quote course text): `sheet_<rubric version>.md`, the cases in
+a shuffled order under plain numbers with the rubric's checks on top; `labels_<rubric version>.csv`, an empty table with one row per
+case and one column per check, filled in by the person who labels; and `key.jsonl`, which holds the group of every
+case and its part (`tuning` or `reported`) and is not opened while labelling. A version that exists is never built
+again: its labels belong to the explanations in it. For a new version of the rubric,
+`python -m evalharness.judge.explanation_set --relabel runs/judge/<version> --rubric rubrics/<new>.toml` writes a
+new sheet and a new empty table next to the old ones.
+
+### Agreement of the judge with the labels
+
+```powershell
+poetry run python -m evalharness.judge.agreement runs/judge/explanation_set_v1 --part tuning --rubric rubrics/explanation_v2.toml
+```
+
+judges one part of the set three times (`--runs`) with `EVAL_JUDGE_MODEL` and writes, next to the set, the judged
+lines and a report: per check the confusion counts, recall and precision on "no", Cohen's kappa with its interval,
+the share of verdicts that stayed the same in every run, the equal labels per group, and every disagreement with the
+judge's reasoning and the labeller's note (formulas in `METRICS.md`, "Judge agreement"). The `tuning` part is for
+improving the rubric or the judge's message; the `reported` part is judged after that and also writes the judge
+record to `judges/<rubric>__<model>.json`: the judge's model, the rubric version, a fingerprint of the message, the
+hash of the labels and the agreement numbers. A new judge call is paid (about USD 0.0006 on the default model); a
+repeated command is answered from the recordings, so the proxy must record, or replay from the folder these calls
+were recorded into. When no case was judged, nothing is written. The result of 2026-11 is in
+`reports/judge-agreement-2026-11.md`.
+
+The api tests in `tests/api/test_judge.py` judge a real explanation of the invented course from recordings, at no
+cost. After a change of the rubric, the message format or that explanation, record again: start the proxy with
+`EVAL_PROXY_MODE=record`, run that file once (one paid call, well under one cent), and go back to `replay`.
+
 ## LLM proxy
 
 The app calls the proxy instead of the model provider, and the proxy holds the real key. Every call adds one line
@@ -541,6 +605,12 @@ chooses the mode:
 
 - `replay` answers only from recordings and never pays. A call without a recording gets 404 `replay_miss`.
 - `record` answers from a recording when there is one; a new call goes to the provider, and its reply is kept.
+
+The proxy serves one route per provider API, each with that provider's own path, so a client only changes its
+base address: `/v1/responses` (OpenAI Responses, the app's model; key `APP_OPENAI__API_KEY`) and `/v1/messages`
+(Anthropic Messages, the judge model; key `EVAL_ANTHROPIC_API_KEY`). Modes, recordings, the ledger and the failures
+on request work the same way on both; a recording's name starts with the name of its API. Prices per model are in
+`src/evalharness/proxy/prices.json`; a model without a line there has no cost in the ledger.
 
 To record again, delete the recording: its file name is the `key` in the ledger. Replies quote the course, so a
 course whose material is not committed uses `EVAL_PROXY_CASSETTES=./evaluation-harness/cassettes_local`.

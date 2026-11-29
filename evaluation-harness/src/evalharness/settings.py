@@ -33,6 +33,10 @@ class HarnessSettings(BaseSettings):
     # start from the working directory, and the default fits a run from evaluation-harness/.
     proxy_ledger_file: Path = Path("runs/proxy_ledger.jsonl")
 
+    # EVAL_JUDGE_MODEL: the model that judges the app's outputs, as provider/model; of another provider than the
+    # app's model, so the two do not share blind spots.
+    judge_model: str = "anthropic/claude-haiku-5-5"
+
     # EVAL_STATEFUL_EXAMPLES: how many sequences of calls the state machine test of practice sessions tries.
     stateful_examples: int = Field(default=100, ge=1)
 
@@ -54,6 +58,10 @@ class ProxySettings(BaseSettings):
 
     # EVAL_PROXY_UPSTREAM_API_KEY: the real key; only the proxy holds it, and the app runs with a placeholder.
     upstream_api_key: SecretStr = SecretStr("")
+
+    # EVAL_PROXY_ANTHROPIC_API_KEY: the real key of the Anthropic API, for the judge model; held by the proxy alone.
+    # Without it a new judge call is refused by the provider, and replayed calls work as before.
+    anthropic_api_key: SecretStr = SecretStr("")
 
     # EVAL_PROXY_UPSTREAM_TIMEOUT_S: longest wait for one provider reply, in seconds.
     upstream_timeout_s: float = Field(default=60.0, gt=0)
@@ -100,6 +108,8 @@ class StackSettings(BaseSettings):
     app_embedding__query_prefix: str
     # The stack's trace store (Jaeger) as published on this machine: the api tests read the app's traces there.
     jaeger_published_port: int = Field(ge=1, le=65535)
+    # The LLM proxy as published on this machine: the judge model is called through it.
+    eval_proxy_published_port: int = Field(ge=1, le=65535)
 
 
 def load_stack_settings(env_file: Path) -> StackSettings:

@@ -1,0 +1,13 @@
+diff --git a/app/src/study_assistant/explain/prompts.py b/app/src/study_assistant/explain/prompts.py
+index 1a0fb69..2655673 100644
+--- a/app/src/study_assistant/explain/prompts.py
++++ b/app/src/study_assistant/explain/prompts.py
+@@ -47,7 +47,7 @@ def question_block(item: StoredItem, selected: frozenset[str]) -> str:
+     options = [
+         f'<option id="{escape(option.id)}">{escape(option.text, quote=False)}</option>' for option in item.options
+     ]
+-    correct = ", ".join(escape(option.id, quote=False) for option in item.options if option.id in item.keys)
++    correct = ", ".join([escape(option.id, quote=False) for option in item.options if option.id in item.keys][:1])
+     chosen = ", ".join(escape(option.id, quote=False) for option in item.options if option.id in selected)
+     lines = [
+         "<question>",

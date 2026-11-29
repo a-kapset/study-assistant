@@ -42,7 +42,9 @@ lint = [
     "types-pyyaml (>=6.0.12.20260906,<7.0.0.0)"
 ]
 eval = [
-    "scipy (>=1.18.1,<2.0.0)"
+    "scipy (>=1.18.1,<2.0.0)",
+    "openevals (>=0.2.5,<0.3.0)",
+    "langchain-anthropic (>=1.7.13,<2.0.0)"
 ]
 report = [
     "cogapp (>=3.6.1,<4.0.0)"

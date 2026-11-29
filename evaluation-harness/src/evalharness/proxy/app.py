@@ -1,8 +1,8 @@
-"""The LLM proxy: the app calls it instead of the provider, and it logs, records and replays every call, or answers
-with a failure a test asked for."""
+"""The LLM proxy: a program calls it instead of a model provider, and it logs, records and replays every call, or
+answers with a failure a test asked for. It serves one route per provider API."""
 
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,9 +19,17 @@ from evalharness.proxy.faults import fault_of
 from evalharness.proxy.keys import is_fresh, repetition_of, request_key
 from evalharness.proxy.ledger import Ledger, LedgerLine, Source
 from evalharness.proxy.prices import call_cost, load_prices
-from evalharness.proxy.surfaces import openai_responses as surface
-from evalharness.proxy.surfaces.openai_responses import ReplyFacts
+from evalharness.proxy.surfaces import ReplyFacts, Surface, anthropic_messages, openai_responses
 from evalharness.settings import ProxySettings
+
+
+@dataclass(frozen=True)
+class _Upstream:
+    """One provider API the proxy serves: its field names, the real address and the real key."""
+
+    surface: Surface
+    url: str
+    api_key: str
 
 
 @dataclass(frozen=True)
@@ -42,11 +50,14 @@ def build_proxy(settings: ProxySettings, transport: httpx2.AsyncBaseTransport | 
     prices = load_prices()
     ledger = Ledger(settings.ledger_file)
     store = CassetteStore(settings.cassette_dir)
-    upstream_url = str(settings.upstream_url).rstrip("/") + surface.UPSTREAM_PATH
-    headers = {
-        "Authorization": f"Bearer {settings.upstream_api_key.get_secret_value()}",
-        "Content-Type": "application/json",
-    }
+    upstreams = [
+        _Upstream(
+            openai_responses,
+            str(settings.upstream_url).rstrip("/") + openai_responses.UPSTREAM_PATH,
+            settings.upstream_api_key.get_secret_value(),
+        ),
+        _Upstream(anthropic_messages, anthropic_messages.UPSTREAM_URL, settings.anthropic_api_key.get_secret_value()),
+    ]
     client = httpx2.AsyncClient(timeout=settings.upstream_timeout_s, transport=transport)
 
     @asynccontextmanager
@@ -79,57 +90,65 @@ def build_proxy(settings: ProxySettings, transport: httpx2.AsyncBaseTransport | 
             )
         )
 
-    def successful_reply(call: _Call, source: Source, text: str) -> Response:
-        """Log a successful reply and return it; a reply the proxy cannot read still reaches the app."""
+    def successful_reply(surface: Surface, call: _Call, source: Source, text: str) -> Response:
+        """Log a successful reply and return it; a reply the proxy cannot read still reaches the caller."""
         try:
             log_call(call, source, 200, facts=surface.read_reply(text.encode("utf-8")))
         except ValidationError:
             log_call(call, source, 200, error="unreadable_reply")
         return Response(text, media_type="application/json")
 
-    def failed_reply(call: _Call, source: Source, status: int, body: bytes) -> Response:
+    def failed_reply(surface: Surface, call: _Call, source: Source, status: int, body: bytes) -> Response:
         """Log an error reply with the provider's error code and pass it on unchanged."""
         log_call(call, source, status, error=surface.error_code(body))
         return Response(body, status_code=status, media_type="application/json")
 
-    async def handle_call(request: Request) -> Response:
-        """Answer one model call from a recording, or from the provider when the mode allows it."""
-        started = time.perf_counter()
-        body = await request.body()
-        request_id = request.headers.get("X-Request-ID")
-        key = request_key(surface.SURFACE, body, repetition_of(request_id))
-        call = _Call(request_id, key, surface.requested_model(body), started)
-        # Before the recordings: a fault asked for by a test must win over a reply recorded for the same request.
-        fault = fault_of(request_id)
-        if fault is not None:
-            status, fault_body = surface.fault_reply(fault, body)
-            if status != 200:
-                return failed_reply(call, "fault", status, fault_body)
-            return successful_reply(call, "fault", fault_body.decode("utf-8"))
-        # A call marked fresh is never answered from a recording, so repeated runs measure the model anew.
-        fresh = is_fresh(request_id)
-        cassette = None if fresh else store.find(key)
-        if cassette is not None:
-            return successful_reply(call, "cassette", cassette.body)
-        if settings.mode == "replay":
-            log_call(call, "miss", 404, error="replay_miss")
-            return JSONResponse({"error": {"type": "replay_miss"}}, status_code=404)
-        try:
-            reply = await client.post(upstream_url, content=body, headers=headers)
-        except httpx2.HTTPError as error:
-            log_call(call, "upstream", 502, error=type(error).__name__)
-            return JSONResponse({"error": {"type": "upstream_unreachable"}}, status_code=502)
-        if reply.status_code != 200:
-            return failed_reply(call, "upstream", reply.status_code, reply.content)
-        # Kept before anything reads it: the reply is paid for, and a repeat of this call must not pay again. A fresh
-        # call is not kept: it was asked for to be new, and its reply may quote course text that stays off the disk.
-        if not fresh:
-            store.save(key, Cassette(recorded_at=datetime.now(UTC), body=reply.text))
-        return successful_reply(call, "upstream", reply.text)
+    def handler_for(upstream: _Upstream) -> Callable[[Request], Awaitable[Response]]:
+        """Return the handler of one provider's route; each route keeps its own provider."""
+        surface = upstream.surface
+
+        async def handle_call(request: Request) -> Response:
+            """Answer one model call from a recording, or from the provider when the mode allows it."""
+            started = time.perf_counter()
+            body = await request.body()
+            request_id = request.headers.get("X-Request-ID")
+            key = request_key(surface.SURFACE, body, repetition_of(request_id))
+            call = _Call(request_id, key, surface.requested_model(body), started)
+            # Before the recordings: a fault asked for by a test must win over a reply recorded for the same request.
+            fault = fault_of(request_id)
+            if fault is not None:
+                status, fault_body = surface.fault_reply(fault, body)
+                if status != 200:
+                    return failed_reply(surface, call, "fault", status, fault_body)
+                return successful_reply(surface, call, "fault", fault_body.decode("utf-8"))
+            # A call marked fresh is never answered from a recording, so repeated runs measure the model anew.
+            fresh = is_fresh(request_id)
+            cassette = None if fresh else store.find(key)
+            if cassette is not None:
+                return successful_reply(surface, call, "cassette", cassette.body)
+            if settings.mode == "replay":
+                log_call(call, "miss", 404, error="replay_miss")
+                return JSONResponse({"error": {"type": "replay_miss"}}, status_code=404)
+            headers = surface.upstream_headers(upstream.api_key, request.headers)
+            try:
+                reply = await client.post(upstream.url, content=body, headers=headers)
+            except httpx2.HTTPError as error:
+                log_call(call, "upstream", 502, error=type(error).__name__)
+                return JSONResponse({"error": {"type": "upstream_unreachable"}}, status_code=502)
+            if reply.status_code != 200:
+                return failed_reply(surface, call, "upstream", reply.status_code, reply.content)
+            # Kept before anything reads it: the reply is paid for, and a repeat of this call must not pay again. A
+            # fresh call is not kept: it was asked for to be new, and its reply may quote course text that stays off
+            # the disk.
+            if not fresh:
+                store.save(key, Cassette(recorded_at=datetime.now(UTC), body=reply.text))
+            return successful_reply(surface, call, "upstream", reply.text)
+
+        return handle_call
 
     async def health(_request: Request) -> Response:
         """Answer the stack's start-up check."""
         return JSONResponse({"status": "ok", "mode": settings.mode})
 
-    routes = [Route(surface.ROUTE, handle_call, methods=["POST"]), Route("/health", health)]
-    return Starlette(routes=routes, lifespan=lifespan)
+    routes = [Route(up.surface.ROUTE, handler_for(up), methods=["POST"]) for up in upstreams]
+    return Starlette(routes=[*routes, Route("/health", health)], lifespan=lifespan)
