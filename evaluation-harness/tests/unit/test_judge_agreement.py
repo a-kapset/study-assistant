@@ -1,13 +1,17 @@
 """Tests of the agreement report of a judged set: which labels and which judged cases it counts."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from evalharness.judge import agreement
 from evalharness.judge.agreement import JudgedLine, LabelsRefused, agreement_report, load_labels
-from evalharness.judge.explanation import JudgeCase, Verdict
-from evalharness.judge.explanation_set import SetCase
+from evalharness.judge.explanation import JudgeCase, JudgeFailed, Verdict
+from evalharness.judge.explanation_set import SetCase, write_set
+from evalharness.judge.record import JudgeRecord
 from evalharness.judge.rubric import Dimension, Rubric
+from evalharness.proxy.ledger import LedgerLine
 
 RUBRIC = Rubric(
     version="test_v1",
@@ -121,3 +125,121 @@ def test_a_single_run_reports_no_stability() -> None:
     stability = report.split("## Verdicts that stayed the same in every run")[1].split("##")[0]
     assert "was not measured" in stability, f"a single run is not said to measure no stability:\n{stability}"
     assert "| first |" not in stability, f"a single run got a stability row:\n{stability}"
+
+
+_STACK_ENV = """
+DB_NAME=db
+DB_PUBLISHED_PORT=5433
+DB_READER_USER=reader
+DB_READER_PASSWORD=reader-password
+DB_APP_USER=app
+DB_APP_PASSWORD=app-password
+ADMIN_API_KEY=an-admin-key-of-enough-length
+LOCAL_COURSE_ID=course
+LOCAL_COURSE_SOURCES=./courses/course
+SOURCES_DIR=/sources
+EMBEDDER_PUBLISHED_PORT=8081
+APP_EMBEDDING__QUERY_PREFIX="query: "
+JAEGER_PUBLISHED_PORT=16686
+EVAL_PROXY_PUBLISHED_PORT=8100
+"""
+_RUBRIC_FILE = """
+version = "test_v1"
+instructions = "Check the explanation."
+
+[[dimensions]]
+id = "first"
+question = "Is the first thing right?"
+yes = "It is."
+no = "It is not."
+"""
+
+
+def _command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ledger_lines: list[LedgerLine]) -> Path:
+    """Prepare everything the agreement command reads, under ``tmp_path``, and point the command at it: a built set
+    of the three cases with labels yes, no, no, the rubric file, the stack's values, a ledger with ``ledger_lines``
+    and the command line for the reported part with one run. Return the folder of the set."""
+    folder = tmp_path / "set_v1"
+    write_set(folder, RUBRIC, CASES)
+    _write(folder / "labels_test_v1.csv", ["E01,yes,", "E02,no,", "E03,no,"])
+    (tmp_path / "rubric.toml").write_text(_RUBRIC_FILE, encoding="utf-8")
+    (tmp_path / "stack.env").write_text(_STACK_ENV, encoding="utf-8")
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text("".join(line.model_dump_json() + "\n" for line in ledger_lines), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EVAL_STACK_ENV_FILE", str(tmp_path / "stack.env"))
+    monkeypatch.setenv("EVAL_PROXY_LEDGER_FILE", str(ledger))
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "anthropic/judge")
+    argv = ["agreement", str(folder), "--part", "reported", "--rubric", str(tmp_path / "rubric.toml"), "--runs", "1"]
+    monkeypatch.setattr("sys.argv", argv)
+    return folder
+
+
+def _paid(request_id: str, asked: str, returned: str) -> LedgerLine:
+    """Build the ledger line of one paid model call."""
+    return LedgerLine(
+        at=datetime(2026, 11, 29, tzinfo=UTC), request_id=request_id, key="k", source="upstream", status=200,
+        model_requested=asked, model_returned=returned, input_tokens=1, cached_tokens=0, output_tokens=1,
+        reasoning_tokens=0, latency_ms=1.0, cost_usd=0.01, error=None,
+    )  # fmt: skip
+
+
+@pytest.mark.covers("US-022", "AC-2")
+def test_the_agreement_command_writes_nothing_when_no_case_was_judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs the agreement command on a set of three cases while every judge call fails, in a folder that holds
+    the report of an earlier run.
+
+    What it checks: the command ends with 2, the earlier report is unchanged, and no judge record is written.
+    What it tells: a pass means a proxy that replays from the wrong folder cannot replace reported numbers by
+    empty ones. A failure points to the order of the check and the writing in the command.
+    Why it is worth having: it happened: every call missed and both reported outputs were overwritten; they came
+    back only because the calls had been recorded.
+    """
+    folder = _command(tmp_path, monkeypatch, [])
+    earlier = folder / "agreement_test_v1_anthropic_judge_reported.md"
+    earlier.write_text("earlier", encoding="utf-8")
+
+    def failing(*args: object, request_id: str, **kwargs: object) -> dict[str, Verdict]:
+        """Fail like a judge call that the proxy could not answer."""
+        raise JudgeFailed(request_id, "NotFoundError")
+
+    monkeypatch.setattr(agreement, "judge_explanation", failing)
+
+    assert agreement.main() == 2, "a run without any verdict did not end with 2"
+    assert earlier.read_text(encoding="utf-8") == "earlier", "the earlier report was replaced"
+    assert not (tmp_path / "judges").exists(), "a judge record was written for a run without verdicts"
+
+
+@pytest.mark.covers("US-022", "AC-6")
+def test_the_judge_record_names_only_the_model_that_answered_its_own_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs the agreement command on three cases the judge answers as labelled, with a ledger in which every
+    request id of the run appears twice: asked of this run's judge model, and asked of another judge model.
+
+    What it checks: the command ends with 0 and the judge record lists the one model returned to this judge.
+    What it tells: a pass means the record names the model that really gave these verdicts. A failure points to
+    how the command picks its ledger lines.
+    Why it is worth having: two judge models run on the same set share their request ids; the record of the first
+    listed the second model too until the lines were matched by the asked model.
+    """
+    ids = [f"evalharness-judge-set_v1-test_v1-E0{n}" for n in (1, 2, 3)]
+    lines = [_paid(i, "anthropic/judge", "judge-1") for i in ids] + [
+        _paid(i, "anthropic/other", "other-1") for i in ids
+    ]
+    _command(tmp_path, monkeypatch, lines)
+    answers = dict(zip(ids, (True, False, False), strict=True))
+
+    def labelled(*args: object, request_id: str, **kwargs: object) -> dict[str, Verdict]:
+        """Answer every case as its label says."""
+        return {"first": Verdict(reasoning="because", verdict=answers[request_id])}
+
+    monkeypatch.setattr(agreement, "judge_explanation", labelled)
+
+    assert agreement.main() == 0, "a fully judged run did not end with 0"
+    record = JudgeRecord.model_validate_json(
+        (tmp_path / "judges" / "test_v1__anthropic_judge.json").read_text(encoding="utf-8")
+    )
+    assert record.models_returned == ("judge-1",), f"the record names {record.models_returned}"

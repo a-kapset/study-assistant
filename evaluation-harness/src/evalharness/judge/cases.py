@@ -33,6 +33,7 @@ def explained_case(
     item_id: str,
     selected: tuple[str, ...],
     timeout_s: float,
+    request_id: str | None = None,
 ) -> JudgeCase:
     """Answer the question ``item_id`` with ``selected`` in a new session of ``learner`` and return the app's
     explanation as a case for the judge.
@@ -40,6 +41,8 @@ def explained_case(
     The session runs on the question's learning objective; questions shown before it get a wrong answer fixed by
     the bank, so the app's requests are the same every time. The stem and the option texts are the ones the app
     showed, the correct options come from the bank file, the passages and the explanation from the app's reply.
+    ``request_id`` goes with the request for the explanation alone; a repetition mark in it gets the app's model
+    call a recording of its own.
     """
     question = bank[item_id]
     started = client.start_session(learner, {"course_id": course_id, "objective_id": question.objective_id})
@@ -59,7 +62,7 @@ def explained_case(
             break
     if shown is None:
         raise NotExplained(f"the session on {question.objective_id} never showed {item_id}")
-    response = client.explain(learner, session_id, item_id, timeout_s)
+    response = client.explain(learner, session_id, item_id, timeout_s, request_id)
     if response.status_code != 200:
         raise NotExplained(f"no explanation of {item_id}: {response.status_code} {response.text[:200]}")
     body = response.json()

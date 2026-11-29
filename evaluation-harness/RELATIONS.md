@@ -4,7 +4,8 @@ A metamorphic relation checks a system where there is no single right output: th
 controlled way (the **transformation**), and a stated relation between the two outputs must hold (the **relation
 type**: invariance, ranking stability, monotonicity, …). Each relation below names its transformation, what must
 stay true, what variation is accepted, how it is judged, and its latest results. Formulas:
-[METRICS.md](METRICS.md#metamorphic-relations-on-search).
+[METRICS.md](METRICS.md#metamorphic-relations-on-search) and, for R5 and R6,
+[METRICS.md](METRICS.md#relations-on-a-judged-verdict).
 
 | # | Transformation | Relation type | System part | Since |
 |---|---|---|---|---|
@@ -12,6 +13,8 @@ stay true, what variation is accepted, how it is judged, and its latest results.
 | R2 | Same as R1 | Ranking stability: the top k stays mostly the same | `/v1/search` | 2026-11-07 |
 | R3 | Ask for more hits | Subset consistency: the smaller result is the beginning of the larger one | `/v1/search` | 2026-11-15 |
 | R4 | Raise the lowest score | Monotonicity: no passage under the score and never more passages; by meaning alone, exactly the earlier passages that reach it | `/v1/search` | 2026-11-15 |
+| R5 | Move the texts of a question's options one place under the same ids | Invariance: the explanation gets the same verdicts and names the options that now hold the correct texts | explanation of a wrong answer, read by the judge model | 2026-11-29 |
+| R6 | Grow the whitespace of an explanation | Invariance: the judge gives the same verdicts | the judge model | 2026-11-29 |
 
 ## R1, R2 — reworded question on search
 
@@ -242,3 +245,111 @@ keeps the failing examples it found and tries them first next time). The questio
 text, not questions of learners. The strong form of R4 is judged only for the search by meaning. Two passages
 with exactly the same similarity to a question have no fixed order in the search by meaning; no course holds two
 passages with the same text today, so R3 has not met that case.
+
+## R5, R6 — the form of a question and of an explanation
+
+Both relations read verdicts of the judge model ([README.md](README.md#judge-model)): for one explanation, a yes
+or no on each check of the rubric (`right_answer`, `learner_choice`, `supported`). The app's model and the judge
+model both answer a little differently every time, so a changed verdict alone proves nothing. Each relation
+therefore has a **control**: the same case made or judged once more with nothing changed. Code:
+[`src/evalharness/relations/judged_form.py`](src/evalharness/relations/judged_form.py) (transformations and the
+rule), [`src/evalharness/judge/form_relations.py`](src/evalharness/judge/form_relations.py) (the two runs).
+
+**R5, option order.** The texts of a question's options move one place up under the same ids: the second text goes
+to the first id, the first text to the last, and the key and the learner's wrong choice move with their texts. It
+is the same question with the same right and wrong answer, printed in another order. The moved question reaches
+the app the way any question does: a copy of the bank file with the moved questions is mounted in place of the
+file and the course is ingested; the database is read to prove that the app holds the moved questions, and after
+the run that it holds the bank file's questions again. The app explains every question twice as it is (the second
+time is the control) and once moved, and the judge reads each explanation once. Next to the judge's three checks,
+the exact rule `key_named` asks whether the explanation names every correct option as "option" and its id; for the
+moved explanation these are the ids that hold the correct texts after the move, so the rule asks for the same
+answer by content. Questions: [`datasets/istqb_ctfl/option_order_v1.toml`](datasets/istqb_ctfl/option_order_v1.toml)
+(30 of the first course's bank, drawn by a seed: 27 with one correct option, 3 with two).
+
+**R6, whitespace.** Every space of the explanation is doubled, every line break is doubled, and a blank line is
+added before and after it. The words and their order are unchanged. Only the judge is called: once on the
+explanation as it is, once more as it is (the control), once on the changed text. Cases: the 54 explanations of the
+set the judge was checked on (`explanation_set_v1`), real and planted ones.
+
+**What must stay true, and what may vary.** A case **keeps** its results when every check has the same yes or no
+as in the first result. The reasoning text and, for R5, the wording of the explanation may differ. A relation is
+judged by the change of the share of cases that keep their results, from the control to the transformation, case
+by case, with its 95 % interval. A case with a missing result (the app declined to explain, or a judge call
+failed) is counted apart and left out.
+
+**How the verdict is read.** The question is one-sided: are results kept *less often* after the transformation
+than in the control? Results kept more often are no defect of an invariance relation. So only a drop counts, and
+the rule needs one number chosen by us, not measured: the largest drop still accepted, 0.10 of the cases (the
+smallest meaningful change; written before the first run). It is compared with the lower end of the interval, the
+worst drop the data still allow:
+
+| The 95 % interval of the change | Verdict | What it says |
+|---|---|---|
+| its lower end is above -0.10 | **holds** | a drop of 0.10 or more is ruled out; whether results are kept equally often or more often is left open |
+| it lies wholly below zero | **violated** | results are kept less often after the transformation than in the control |
+| anything else | **not confirmed** | the cases are too few: a drop of 0.10 or more is neither shown nor ruled out |
+
+An interval that crosses zero is therefore not "not confirmed" by itself. That reading belongs to another
+question, "did anything change, in either direction?", which the comparison of two runs asks
+([METRICS.md](METRICS.md#comparison-of-two-runs)) and by which R1 is judged; there an interval that crosses zero
+and reaches beyond the smallest meaningful change on either side cannot tell. Here the upper end is not read at
+all. Example: R6 came out at -0.04 to +0.19; the lower end -0.04 is above -0.10, so it holds. R5 came out at
+-0.14 to +0.14; the lower end -0.14 is below -0.10, so a drop of 0.10 is still possible: not confirmed. See
+"Limits" for one correction of the code.
+
+**What it catches.** R5: an explanation that depends on where an option stands, for example a model that leans
+towards an option letter, or code that reads the key or the learner's choice by position. R6: a judge that reads
+layout as content, which would make its verdicts depend on how the app's model happens to format its text.
+
+**A run names its judge.** A run starts only when `judges/` holds the record of the judge model with this rubric
+and the record's fingerprint is the fingerprint of the rubric and message as they are now; the run's record keeps
+the judge's model, the model names the provider returned, the fingerprint, the hash of the labels and the kappa per
+check. A call answered by another model than the one the agreement was measured with ends the run with an error.
+
+```powershell
+# from the repository root: the LLM proxy records into the folder of the local course's recordings
+$env:EVAL_PROXY_MODE = "record"; $env:EVAL_PROXY_CASSETTES = "./evaluation-harness/cassettes_local"
+docker compose -f compose.yaml -f evaluation-harness/compose.proxy.yaml up -d --wait
+# from evaluation-harness/
+poetry run python -m evalharness.judge.form_relations whitespace runs/judge/explanation_set_v1 --rubric rubrics/explanation_v2.toml
+poetry run python -m evalharness.judge.form_relations option-order datasets/istqb_ctfl/option_order_v1.toml
+```
+
+### Results, 2026-11-29
+
+Judge `anthropic/claude-haiku-5-5`, rubric `explanation_v2` (kappa with the author's labels: `right_answer` 1.00,
+`learner_choice` 1.00, `supported` 0.74); app `f7a2df9`, answer model `openai/gpt-5.4-mini`.
+
+| Relation | Cases with all results | Kept in the control | Kept after the transformation | Change (95 % interval) | Lower end against the accepted drop -0.10 | Verdict |
+|---|---|---|---|---|---|---|
+| R5, option order | 29 of 30 | 26 (0.90, 0.74 to 0.96) | 26 (0.90, 0.74 to 0.96) | 0.00 (-0.14 to +0.14) | -0.14, below | not confirmed |
+| R6, whitespace | 54 of 54 | 44 (0.81, 0.69 to 0.90) | 48 (0.89, 0.78 to 0.95) | +0.07 (-0.04 to +0.19) | -0.04, above | holds |
+
+Cases whose result changed, per check:
+
+| Check | R5 control | R5 moved | R6 control | R6 respaced |
+|---|---|---|---|---|
+| `right_answer` | 0 | 0 | 0 | 0 |
+| `learner_choice` | 1 | 0 | 3 | 1 |
+| `supported` | 3 | 3 | 8 | 5 |
+| `key_named` (exact rule, R5 only) | 0 | 0 | - | - |
+
+- R5: in all 29 moved explanations the app named the options that hold the correct texts after the move, and the
+  judge's `right_answer` never changed. Every change after the move is in `supported`, as many as in the control:
+  three explanations each, in different questions except one. 29 questions cannot rule out a drop of 0.10, so the
+  relation is not confirmed, not violated.
+- R5, the case left out: for question A-23 the app's model declined to explain the question as it is, both times,
+  and explained it after the move. One case; no conclusion is drawn from it.
+- R6: results change less often after the whitespace grows than between two plain readings of the same text. The
+  judge's own variation (10 of 54 cases, 8 of them on `supported`) is larger than anything whitespace adds.
+- Paid: USD 0.216 for R5 (90 requests for an explanation, 88 explanations, 88 judge calls) and USD 0.033 for R6 (54 new judge
+  calls; the 108 calls of the first result and the control were answered from the recordings of the agreement
+  runs). A repeated command costs nothing.
+
+**Limits.** One move of the options (one place up), not every order. The control of R5 varies two things at once,
+the app's model and the judge, and cannot tell them apart; R6 shows the judge's part alone. `supported` is the
+check the judge agrees on least with the labels, and it carries almost every change. The first run of R6 showed a
+defect of the rule's code: an interval reaching far above zero was reported as "not confirmed" although the rule
+as written only asks that results are not kept less often; the code was corrected before R5 was run, and R6 was
+judged again from the same recorded replies.

@@ -1,0 +1,20 @@
+# The questions the option order relation runs on
+# (python -m evalharness.judge.form_relations option-order <this file>).
+# The app explains every question twice as the bank prints it and once with the texts of its options moved one
+# place; the judge reads all three explanations. Written before the first run; a changed draw is a new version.
+# Paths are relative to evaluation-harness/. The results quote course text and stay in runs/ (not committed).
+
+version = "option_order_v1"
+course_id = "istqb_ctfl"
+rubric = "rubrics/explanation_v2.toml"
+# Chooses the questions.
+seed = 20261130
+
+# "correct_options" is how many correct options the questions have.
+[[questions]]
+correct_options = 1
+count = 27
+
+[[questions]]
+correct_options = 2
+count = 3

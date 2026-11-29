@@ -98,6 +98,17 @@ class CorpusReader:
         ids = sorted(self.chunk_ids(course_id))
         return hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()
 
+    def bank_questions(self, course_id: str) -> dict[str, tuple[tuple[tuple[str, str], ...], tuple[str, ...]]]:
+        """Return, for every question of a course's bank that sessions may ask, its options as (id, text) in their
+        stored order and its key, by question id."""
+        rows = self._conn.execute(
+            "SELECT item_id, options, keys FROM bank_items WHERE course_id = %s AND NOT retired", (course_id,)
+        ).fetchall()
+        return {
+            item_id: (tuple((option["id"], option["text"]) for option in options), tuple(keys))
+            for item_id, options, keys in rows
+        }
+
     def documents(self, course_id: str) -> dict[str, str]:
         """Map each stored document of a course to the SHA-256 of the file it was made from."""
         rows = self._conn.execute(

@@ -7,7 +7,7 @@ import pytest
 from evalharness.judge.agreement import JudgedLine
 from evalharness.judge.explanation import JudgeCase, Verdict
 from evalharness.judge.explanation_set import SetCase
-from evalharness.judge.record import build_record, judge_fingerprint
+from evalharness.judge.record import JudgeNotLocked, build_record, judge_fingerprint, locked_judge
 from evalharness.judge.rubric import Dimension, Rubric
 
 CASE = JudgeCase(
@@ -80,3 +80,36 @@ def test_the_record_keeps_the_agreement_of_the_first_run_and_names_what_was_not_
     assert stable == (4, 3), f"stability counted over the wrong cases: {stable}"
     named = (record.judge_model, record.rubric_version, record.models_returned, len(record.labels_sha256))
     assert named == ("anthropic/judge", "test_v1", ("judge-1",), 64), f"the judge is not named in full: {named}"
+
+
+@pytest.mark.covers("US-022", "AC-6")
+def test_a_judged_run_starts_only_with_the_judge_whose_agreement_was_measured(tmp_path: Path) -> None:
+    """Asks for the locked judge three times: with no record in the folder, with the record of the rubric as it
+    is, and with the same record after one word of a check changed under the same version name.
+
+    What it checks: the first and the third are refused; the second returns the record.
+    What it tells: a pass means every judged number comes with an agreement measured for exactly the text the
+    judge was sent. A failure points to how the record file is found or compared.
+    Why it is worth having: a reworded check keeps its file name and version, so nothing else stops a run from
+    quoting the old kappa for a judge that now reads another question.
+    """
+    labels_file = tmp_path / "labels.csv"
+    labels_file.write_text("number,first\n", encoding="utf-8")
+    labels = {f"E{n:02d}": {"first": True} for n in range(1, 6)}
+    judged = [_line(f"E{n:02d}", True, 1) for n in range(1, 6)]
+    record = build_record(
+        _rubric(), CASES, labels, judged, judge_model="anthropic/judge", models_returned=["judge-1"],
+        set_version="set_v1", part="reported", labels_file=labels_file,
+    )  # fmt: skip
+    records = tmp_path / "judges"
+    records.mkdir()
+
+    with pytest.raises(JudgeNotLocked):
+        locked_judge(records, _rubric(), "anthropic/judge")
+    (records / "test_v1__anthropic_judge.json").write_text(record.model_dump_json(), encoding="utf-8")
+
+    assert locked_judge(records, _rubric(), "anthropic/judge") == record, (
+        "the record of the same judge was not returned"
+    )
+    with pytest.raises(JudgeNotLocked):
+        locked_judge(records, _rubric("It is not at all."), "anthropic/judge")

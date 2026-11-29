@@ -14,6 +14,7 @@ import httpx2
 from pydantic import JsonValue
 
 from evalharness.settings import HarnessSettings
+from evalharness.transport import REQUEST_ID_HEADER
 
 ADMIN_KEY_HEADER = "X-Admin-Key"
 SESSIONS_PATH = "/v1/exams/sessions"
@@ -80,12 +81,19 @@ class ExamClient:
         body: dict[str, JsonValue] = {"item_id": item_id, "selected": list(selected)}
         return self._client.post(f"{SESSIONS_PATH}/{session_id}/answers", json=body, headers=learner.headers)
 
-    def explain(self, learner: Learner, session_id: str, item_id: str, timeout_s: float) -> httpx2.Response:
+    def explain(
+        self, learner: Learner, session_id: str, item_id: str, timeout_s: float, request_id: str | None = None
+    ) -> httpx2.Response:
         """Ask for the explanation of one question of the session; the app calls its model, so the caller says
-        how long to wait."""
+        how long to wait.
+
+        ``request_id`` is sent as the id of the request, which the app passes on to its model call: a run that
+        asks for the same explanation again marks the repetition there.
+        """
         body: dict[str, JsonValue] = {"item_id": item_id}
+        headers = {**learner.headers, **({REQUEST_ID_HEADER: request_id} if request_id is not None else {})}
         return self._client.post(
-            f"{SESSIONS_PATH}/{session_id}/explanations", json=body, headers=learner.headers, timeout=timeout_s
+            f"{SESSIONS_PATH}/{session_id}/explanations", json=body, headers=headers, timeout=timeout_s
         )
 
     def result(self, learner: Learner, session_id: str) -> httpx2.Response:

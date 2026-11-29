@@ -140,3 +140,27 @@ def build_record(
         runs=len(runs),
         checks=tuple(checks),
     )
+
+
+class JudgeNotLocked(Exception):
+    """A judged run may not start: no agreement was measured for this judge, or the judge changed since."""
+
+
+def locked_judge(records: Path, rubric: Rubric, judge_model: str) -> JudgeRecord:
+    """Return the record of the judge a run is about to use, read from the folder ``records``.
+
+    Refused when the folder has no record of this rubric and model, so no verdict is read from a judge nobody
+    checked; and when the record's fingerprint is not the fingerprint of the rubric and message as they are now,
+    so the agreement of an earlier wording is never taken for the agreement of this one.
+    """
+    file = records / f"{rubric.version}__{judge_model.replace('/', '_')}.json"
+    if not file.is_file():
+        raise JudgeNotLocked(f"{file} is missing: measure the agreement of {judge_model} with {rubric.version} first")
+    record = JudgeRecord.model_validate_json(file.read_text(encoding="utf-8"))
+    if record.judge_model != judge_model or record.rubric_version != rubric.version:
+        raise JudgeNotLocked(f"{file} is the record of {record.judge_model} with {record.rubric_version}")
+    if record.fingerprint != judge_fingerprint(rubric):
+        raise JudgeNotLocked(
+            f"{file}: the rubric or the judge's message changed since the agreement was measured; measure it again"
+        )
+    return record

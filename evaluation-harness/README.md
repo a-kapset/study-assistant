@@ -54,12 +54,14 @@ evaluation-harness/
 │   │                       #   which options an explanation names
 │   ├── evaluation/         # the retrieval, answer, paraphrase and latency runs: checks, requests, run records,
 │   │                       #   commands
-│   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged
+│   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
+│   │                       #   transformations of a question's options and of an explanation's whitespace
 │   ├── mutation/           # mutant runs: catalog, patches of the app's code, proofs of apply and restore, checks,
 │   │                       #   records, kill matrix, the tables of an experiment report
 │   ├── stats/              # confidence intervals, target verdicts, and the change between two runs
 │   ├── judge/              # the judge model: a rubric's checks answered for one explanation of the app, through
-│   │                       #   the LLM proxy; cases for it taken from the running app
+│   │                       #   the LLM proxy; cases for it taken from the running app; the runs of the relations
+│   │                       #   on its verdicts
 │   ├── proxy/              # the LLM proxy: ledger, recordings, prices, provider failures on request; one module
 │   │                       #   per provider API in surfaces/
 │   ├── stages.py           # what each stage of an ask did, read from its trace (embedding, search, rerank,
@@ -592,6 +594,26 @@ hash of the labels and the agreement numbers. A new judge call is paid (about US
 repeated command is answered from the recordings, so the proxy must record, or replay from the folder these calls
 were recorded into. When no case was judged, nothing is written. The result of 2026-11 is in
 `reports/judge-agreement-2026-11.md`.
+
+### Relations on the judge's verdicts
+
+```powershell
+poetry run python -m evalharness.judge.form_relations whitespace runs/judge/explanation_set_v1 --rubric rubrics/explanation_v2.toml
+poetry run python -m evalharness.judge.form_relations option-order datasets/istqb_ctfl/option_order_v1.toml
+```
+
+check that a verdict does not depend on form: `whitespace` judges every explanation of a built set as it is,
+once more as it is, and with its whitespace grown; `option-order` lets the app explain questions of the local
+course twice as they are and once with the texts of their options moved one place, and judges every explanation.
+For the moved questions the app is started with a copy of the bank file mounted in place of the file and the
+course is ingested; afterwards, also when the run fails, the app is started as before, the course is ingested
+again, and the run reads the database to prove the bank is back. Both commands refuse to start without the judge
+record of `EVAL_JUDGE_MODEL` for the rubric in `judges/`, or when the rubric or the judge's message changed since
+that record was written. They write `<relation>_run.json`, `<relation>_judged.jsonl` and `<relation>_report.md`
+to the set's folder or to `runs/judge/<version>/`; the option order command never runs again over an existing
+folder. The proxy must record into the folder of the local course's recordings (`cassettes_local`); the first
+run of the two cost about USD 0.25, a repeated one is answered from the recordings. What the relations are, how
+they are judged and what they found: [RELATIONS.md](RELATIONS.md#r5-r6--the-form-of-a-question-and-of-an-explanation).
 
 The api tests in `tests/api/test_judge.py` judge a real explanation of the invented course from recordings, at no
 cost. After a change of the rubric, the message format or that explanation, record again: start the proxy with

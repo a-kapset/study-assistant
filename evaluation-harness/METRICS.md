@@ -1212,7 +1212,55 @@ counts and named in the report; it is never counted as "no". The numbers of the 
 kept in the judge record together with the judge's model, the rubric version, a fingerprint of the message the judge
 is sent and the hash of the labels file.
 
+## Relations on a judged verdict
+
+Code: [`src/evalharness/relations/judged_form.py`](src/evalharness/relations/judged_form.py). What the relations
+are and their results: [RELATIONS.md](RELATIONS.md#r5-r6--the-form-of-a-question-and-of-an-explanation).
+
+Every case has three results: the first one, the control (made or judged once more with nothing changed) and the
+transformed one. A result is a yes or no per check.
+
+**Kept**, $`k^{c}_{i}`$ and $`k^{t}_{i}`$ — whether case $`i`$ has the same yes or no on every check in the control,
+and after the transformation, as in its first result:
+
+```math
+k^{c}_{i} = \mathbf{1}\bigl[\, r^{c}_{i} = r_{i} \,\bigr] \qquad k^{t}_{i} = \mathbf{1}\bigl[\, r^{t}_{i} = r_{i} \,\bigr]
+```
+
+where
+
+- $`r_{i}`$ — the first result of case $`i`$: its yes or no on every check;
+- $`r^{c}_{i}`$ — the result of the control of case $`i`$;
+- $`r^{t}_{i}`$ — the result of case $`i`$ after the transformation;
+- $`\mathbf{1}[\dots]`$ — 1 when the condition in the brackets is true, otherwise 0.
+
+**Kept share**, $`K^{c}`$ and $`K^{t}`$, and the **change**, $`\Delta`$ — how much less or more often results are kept
+after the transformation than in the control:
+
+```math
+K^{c} = \frac{1}{n} \sum_{i=1}^{n} k^{c}_{i} \qquad K^{t} = \frac{1}{n} \sum_{i=1}^{n} k^{t}_{i} \qquad \Delta = \frac{1}{n} \sum_{i=1}^{n} \bigl( k^{t}_{i} - k^{c}_{i} \bigr) = K^{t} - K^{c}
+```
+
+where
+
+- $`n`$ — the cases that have all three results; a case with a missing result is counted apart and left out;
+- $`k^{c}_{i}`$, $`k^{t}_{i}`$ — kept in the control and after the transformation, as above.
+
+$`K^{c}`$ and $`K^{t}`$ are printed with their Wilson intervals. $`\Delta`$ gets a 95 % bootstrap interval
+$`[\Delta_{lo}, \Delta_{hi}]`$ over the per-case differences $`k^{t}_{i} - k^{c}_{i}`$, as in "Comparison of two
+runs". The verdict of the relation, with the smallest meaningful change $`m = 0.10`$:
+
+- **holds** when $`\Delta_{lo} > -m`$: results are kept at most $`m`$ less often than in the control;
+- **violated** when $`\Delta_{hi} < 0`$: the transformation changes results more often than repeating does;
+- **not confirmed** otherwise: the cases are too few to tell.
+
+When every difference $`k^{t}_{i} - k^{c}_{i}`$ is the same, there is no interval, and the relation holds unless
+that difference is negative.
+
 ## Changes
+
+- **2026-11-29 — relations on a judged verdict.** New: the share of cases that keep their results in a control and
+  after a transformation, the change between the two with its interval, and the verdict of the relation.
 
 - **2026-11-29 — judge agreement.** New: confusion counts of a judge against reference labels, recall and precision
   on "no", Cohen's kappa with a bootstrap interval, and the share of verdicts that stay the same between runs.
