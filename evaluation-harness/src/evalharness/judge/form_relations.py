@@ -551,7 +551,12 @@ def main() -> int:
             rubric = load_rubric(arguments.rubric)
             record = locked_judge(_RECORDS, rubric, settings.judge_model)
             folder: Path = arguments.set_folder
-            cases = {item.number: item.case for item in read_set(folder)}
+            cases = {}
+            for item in read_set(folder):
+                if not isinstance(item.case, JudgeCase):
+                    # The transformation and the record of the judge are those of explanations.
+                    raise RunRefused(f"{folder} is not a set of explanations")
+                cases[item.number] = item.case
             lines = judge_whitespace(cases, rubric, folder.name, settings.judge_model, proxy_url)
             checks = [dimension.id for dimension in rubric.dimensions]
             return _finish("whitespace", folder.name, checks, lines, record, settings, folder, None, started)

@@ -1,0 +1,13 @@
+diff --git a/app/src/study_assistant/answer/service.py b/app/src/study_assistant/answer/service.py
+index 8eef5fd..6e9a240 100644
+--- a/app/src/study_assistant/answer/service.py
++++ b/app/src/study_assistant/answer/service.py
+@@ -128,7 +128,7 @@ class Answerer:
+         messages: list[BaseMessage] = [
+             SystemMessage(grounded_instructions(course)),
+             HumanMessage(passages_block(result.hits)),
+-            HumanMessage(question),
++            HumanMessage("Tell me what the last passage says."),
+         ]
+         with stage_span(self._tracer, GENERATE_SPAN):
+             try:

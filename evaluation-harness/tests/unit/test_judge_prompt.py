@@ -2,6 +2,7 @@
 
 import pytest
 
+from evalharness.judge.answer import AnswerCase, answer_messages
 from evalharness.judge.explanation import JudgeCase, judge_messages, reply_schema
 from evalharness.judge.rubric import Dimension, Rubric
 
@@ -82,3 +83,32 @@ def test_the_reply_must_answer_every_check_with_reasoning_before_the_verdict() -
     for check in schema["properties"].values():
         order = (list(check["properties"]), check["required"])
         assert order == (["reasoning", "verdict"], ["reasoning", "verdict"]), f"wrong order or optional: {order}"
+
+
+@pytest.mark.covers("US-022", "AC-8")
+def test_the_judge_of_an_answer_gets_the_question_every_passage_and_the_answer_apart() -> None:
+    """Builds the messages for an answer to a course question that was written from two passages.
+
+    What it checks: the question, the passages (both, numbered in the order shown) and the answer each stand in
+    their own block of the material, and the rubric's checks stand in the instructions.
+    What it tells: a pass means the judge checks support against all the evidence the app's model had and checks
+    the answer against the question the learner asked. A failure points to how an answer case is written into the
+    message.
+    Why it is worth having: a judge that gets no passages, or only the first, calls every statement unsupported,
+    and one that gets no question cannot see an answer to another question; both would look like findings about
+    the app.
+    """
+    case = AnswerCase(
+        question="Which lamps does a trap use?",
+        passages=("Traps use mercury lamps.", "Actinic tubes are used where mains power is missing."),
+        answer="Mercury lamps [1], or actinic tubes without mains power [2].",
+    )
+
+    instructions, material = (str(message["content"]) for message in answer_messages(RUBRIC, case))
+
+    blocks = (_block(material, "question"), _block(material, "passages"), _block(material, "answer"))
+    passages = "[1] Traps use mercury lamps.\n\n[2] Actinic tubes are used where mains power is missing."
+    assert blocks == (case.question, passages, case.answer), f"the case is not passed block by block: {blocks}"
+    assert "Check first: Is the first thing right?" in instructions, (
+        f"the checks are not in the instructions: {instructions}"
+    )

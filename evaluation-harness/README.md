@@ -59,8 +59,9 @@ evaluation-harness/
 │   ├── mutation/           # mutant runs: catalog, patches of the app's code, proofs of apply and restore, checks,
 │   │                       #   records, kill matrix, the tables of an experiment report
 │   ├── stats/              # confidence intervals, target verdicts, and the change between two runs
-│   ├── judge/              # the judge model: a rubric's checks answered for one explanation of the app, through
-│   │                       #   the LLM proxy; cases for it taken from the running app; the runs of the relations
+│   ├── judge/              # the judge model: a rubric's checks answered for one explanation or one answer of the
+│   │                       #   app, through the LLM proxy; cases for it taken from the running app; labelled
+│   │                       #   sets, agreement with the labels, judged answer runs, the runs of the relations
 │   │                       #   on its verdicts
 │   ├── proxy/              # the LLM proxy: ledger, recordings, prices, provider failures on request; one module
 │   │                       #   per provider API in surfaces/
@@ -615,9 +616,35 @@ folder. The proxy must record into the folder of the local course's recordings (
 run of the two cost about USD 0.25, a repeated one is answered from the recordings. What the relations are, how
 they are judged and what they found: [RELATIONS.md](RELATIONS.md#r5-r6--the-form-of-a-question-and-of-an-explanation).
 
-The api tests in `tests/api/test_judge.py` judge a real explanation of the invented course from recordings, at no
-cost. After a change of the rubric, the message format or that explanation, record again: start the proxy with
-`EVAL_PROXY_MODE=record`, run that file once (one paid call, well under one cent), and go back to `replay`.
+### Answers to course questions
+
+The same judge checks the answer texts of `/v1/ask` with a rubric of their own (`rubrics/answer_v2.toml`: every
+statement is supported by the passages, the answer gives what was asked). It is sent the question, the passages a
+search with the app's settings found for it, and the answer. Whether an answer cites the section that answers the
+question stays an exact rule of the answer run. The set this judge is checked on
+(`datasets/<course>/answer_set_v1.toml`) takes its questions from the course's Q&A set: answers of the app as it
+is, answers of the app with a patch, and answers of the app under another setting.
+
+```powershell
+poetry run python -m evalharness.judge.answer_set datasets/istqb_ctfl/answer_set_v1.toml
+poetry run python -m evalharness.judge.agreement runs/judge/answer_set_v1 --part tuning --rubric rubrics/answer_v2.toml
+poetry run python -m evalharness.judge.judged_answers runs/answers/<record>.json --rubric rubrics/answer_v2.toml
+```
+
+The first command builds the set and its labelling files as for explanations (about 30 calls of the app's model,
+some USD 0.03); the second is the agreement command above. The third judges every answer of an answer run: the
+answer run keeps the answer texts and the passages in its record, which is why records stay local. It refuses to
+start without the judge record of the rubric, judges only asks the app answered (a declined or failed ask is in no
+share), and writes `<run>_<rubric>_<model>_run.json`, `_judged.jsonl` and `_report.md` to `runs/judge/answers/`:
+per check the share of answers that pass, with its interval, on the first repetition and split by the exact
+verdict of the answer run; for how many questions the verdict stayed the same in every repetition; and every "no"
+with the judge's reasoning. About USD 0.0006 per answer; a repeated command is answered from the recordings. The
+result of 2026-11 is in `reports/judge-answers-2026-11.md`; formulas in `METRICS.md`, "Judged answers".
+
+The api tests in `tests/api/test_judge.py` judge a real explanation and a real answer of the invented courses from
+recordings, at no cost. After a change of a rubric, the message format, that explanation or that answer, record
+again: start the proxy with `EVAL_PROXY_MODE=record`, run that file once (two paid calls, well under one cent), and
+go back to `replay`.
 
 ## LLM proxy
 

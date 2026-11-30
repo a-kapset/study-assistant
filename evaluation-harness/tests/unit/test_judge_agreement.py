@@ -205,7 +205,7 @@ def test_the_agreement_command_writes_nothing_when_no_case_was_judged(
         """Fail like a judge call that the proxy could not answer."""
         raise JudgeFailed(request_id, "NotFoundError")
 
-    monkeypatch.setattr(agreement, "judge_explanation", failing)
+    monkeypatch.setattr(agreement, "judge_case", failing)
 
     assert agreement.main() == 2, "a run without any verdict did not end with 2"
     assert earlier.read_text(encoding="utf-8") == "earlier", "the earlier report was replaced"
@@ -236,7 +236,7 @@ def test_the_judge_record_names_only_the_model_that_answered_its_own_judge(
         """Answer every case as its label says."""
         return {"first": Verdict(reasoning="because", verdict=answers[request_id])}
 
-    monkeypatch.setattr(agreement, "judge_explanation", labelled)
+    monkeypatch.setattr(agreement, "judge_case", labelled)
 
     assert agreement.main() == 0, "a fully judged run did not end with 0"
     record = JudgeRecord.model_validate_json(

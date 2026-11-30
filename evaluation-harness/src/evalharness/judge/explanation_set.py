@@ -30,6 +30,7 @@ from evalharness.exam_client import ExamClient
 from evalharness.judge.cases import NotExplained, explained_case, first_wrong_selection
 from evalharness.judge.explanation import JudgeCase
 from evalharness.judge.rubric import Rubric, load_rubric
+from evalharness.judge.subject import Case, sheet_lines
 from evalharness.mutation.source import PreparedPatch, prepare_patch
 from evalharness.mutation.stack import ComposeStack
 from evalharness.settings import HarnessSettings, load_stack_settings
@@ -63,7 +64,7 @@ class SetDefinition(BaseModel):
 
 
 class SetCase(BaseModel):
-    """One explanation of the set with its place in it: the line of the key file."""
+    """One case of a labelled set with its place in it: the line of the key file."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     # The name the labelling sheet shows; it says nothing about the group.
@@ -72,7 +73,7 @@ class SetCase(BaseModel):
     item_id: str
     # "tuning": the judge's message may be improved on it. "reported": agreement is reported on it alone.
     part: Part
-    case: JudgeCase
+    case: Case
 
 
 class SetRefused(Exception):
@@ -95,8 +96,9 @@ def question_pools(bank: Mapping[str, BankQuestion], seed: int) -> dict[int, deq
     return {count: deque(ids) for count, ids in pools.items()}
 
 
-def blind_cases(built: Sequence[tuple[str, str, JudgeCase]], seed: int) -> list[SetCase]:
+def blind_cases[C: Case](built: Sequence[tuple[str, str, C]], seed: int, prefix: str = "E") -> list[SetCase]:
     """Return the built (family, question id, case) triples as the set: shuffled, numbered, split into two parts.
+    The numbers start with ``prefix``, so the cases of two sets are not mixed up in notes.
 
     The order and so the numbers depend on ``seed`` alone, not on the order the groups were built in. Within each
     family the cases go to the reported and the tuning part in turn, so both parts hold every family; a family of
@@ -110,7 +112,7 @@ def blind_cases(built: Sequence[tuple[str, str, JudgeCase]], seed: int) -> list[
         position = seen.get(family, 0)
         seen[family] = position + 1
         part: Part = "reported" if position % 2 == 0 else "tuning"
-        cases.append(SetCase(number=f"E{index:02d}", family=family, item_id=item_id, part=part, case=case))
+        cases.append(SetCase(number=f"{prefix}{index:02d}", family=family, item_id=item_id, part=part, case=case))
     return cases
 
 
@@ -120,18 +122,11 @@ def labelling_sheet(rubric: Rubric, cases: Sequence[SetCase]) -> str:
     A case shows what the judge model is shown and nothing else: no family, no question id, no part.
     """
     lines = [f"# Labelling sheet, rubric {rubric.version}", ""]
-    lines += [f"Answer every check for every explanation with yes or no in labels_{rubric.version}.csv.", ""]
+    lines += [f"Answer every check for every case with yes or no in labels_{rubric.version}.csv.", ""]
     for dimension in rubric.dimensions:
         lines += [f"**{dimension.id}** - {dimension.question}", f"- yes: {dimension.yes}", f"- no: {dimension.no}", ""]
     for item in cases:
-        case = item.case
-        lines += [f"## {item.number}", "", f"**Question.** {case.stem}", ""]
-        lines += [f"- {option_id}) {text}" for option_id, text in case.options.items()]
-        lines += ["", f"**Correct options:** {', '.join(case.keys)}"]
-        lines += [f"**The learner chose:** {', '.join(case.selected)}", "", "**Passages shown to the assistant**", ""]
-        for number, passage in enumerate(case.passages, start=1):
-            lines += [f"> [{number}] " + passage.replace("\n", "\n> "), ""]
-        lines += ["**Explanation**", "", case.explanation, ""]
+        lines += [f"## {item.number}", "", *sheet_lines(item.case)]
     return "\n".join(lines)
 
 
@@ -209,13 +204,14 @@ def _build_group(
     return built
 
 
-def _plant(stack: ComposeStack, prepared: PreparedPatch | None) -> None:
-    """Start the app again with the patch's files mounted, or as it is, and prove which code it runs.
+def plant(stack: ComposeStack, prepared: PreparedPatch | None, settings: Mapping[str, str] | None = None) -> None:
+    """Start the app again with the patch's files mounted and ``settings`` on top of its own, or as it is, and
+    prove which code it runs.
 
     The proof is the hash of every patched file read inside the app's container: the changed one after a patch
     is planted, the original one after the app is restored.
     """
-    stack.recreate_app({}, prepared.override if prepared is not None else None)
+    stack.recreate_app(settings or {}, prepared.override if prepared is not None else None)
     if prepared is None:
         return
     for file in prepared.files:
@@ -251,7 +247,7 @@ def build(definition_file: Path, settings: HarnessSettings) -> Path:
                 prepared = prepare_patch(group.patch, stack.git_commit, repo, Path(scratch) / str(number))
             pool = pools.get(group.correct_options, deque())
             try:
-                _plant(stack, prepared)
+                plant(stack, prepared)
                 with ExamClient(settings, admin_key) as client:
                     built += _build_group(group, pool, client, definition.course_id, bank)
             finally:

@@ -1,4 +1,5 @@
-"""The judge of an explanation of a wrongly answered practice question.
+"""The judge of an explanation of a wrongly answered practice question, and the call to the judge model that every
+judge of this package makes.
 
 The judge model gets what the app's model got - the question, the correct options, the learner's choice and the
 passages - plus the explanation, and answers every check of the rubric with its reasoning first and a yes or no.
@@ -118,6 +119,17 @@ def judge_explanation(
 ) -> dict[str, Verdict]:
     """Ask the judge model for its verdict on every check of ``rubric`` for ``case``, by the id of the check.
 
+    See ``ask_judge`` for the model, the request id and what a failure raises.
+    """
+    return ask_judge(rubric, judge_messages(rubric, case), model=model, proxy_url=proxy_url, request_id=request_id)
+
+
+def ask_judge(
+    rubric: Rubric, messages: list[ChatCompletionMessage], *, model: str, proxy_url: str, request_id: str
+) -> dict[str, Verdict]:
+    """Send ``messages`` to the judge model and return its verdict on every check of ``rubric``, by the id of the
+    check.
+
     ``model`` is "provider/model"; ``request_id`` goes to the proxy with the call, where its marks choose a
     repetition or a provider failure. Any failure of the call and any reply that does not answer every check
     raises ``JudgeFailed``: a missing answer must never be read as a "no".
@@ -134,7 +146,6 @@ def judge_explanation(
         stop=None,
         default_headers={REQUEST_ID_HEADER: request_id},
     )
-    messages = judge_messages(rubric, case)
     evaluator = create_llm_as_judge(
         prompt=lambda **_: messages,
         judge=judge,
@@ -143,7 +154,8 @@ def judge_explanation(
         structured_output_kwargs={"method": "json_schema"},
     )
     try:
-        reply = cast(dict[str, object], evaluator(outputs=case.explanation))
+        # The text is in the messages already; the argument only has to be there.
+        reply = cast(dict[str, object], evaluator(outputs=str(messages[-1]["content"])))
         return {dimension.id: Verdict.model_validate(reply[dimension.id]) for dimension in rubric.dimensions}
     except (ValidationError, KeyError, TypeError) as error:
         raise JudgeFailed(request_id, "unreadable_reply") from error

@@ -68,17 +68,24 @@ class _Section(BaseModel):
     section_id: str | None
 
 
+class _Hit(_Section):
+    """A hit of a search response: the section of its passage and the passage's text."""
+
+    text: str
+
+
 class _Searched(BaseModel):
     """The hits of a search response, in the order the app returned them."""
 
     model_config = ConfigDict(extra="ignore")
-    hits: list[_Section]
+    hits: list[_Hit]
 
 
 class _Answered(BaseModel):
     """The fields of an ask response a run scores and records."""
 
     model_config = ConfigDict(extra="ignore")
+    answer: str
     abstain_reason: AbstainReason | None
     citations: list[_Section]
     invalid_citations: int
@@ -254,6 +261,11 @@ async def run(
         repetitions=repetitions,
         summaries=summaries,
         cases=cases,
+        passages={
+            case_id: tuple(hit.text for hit in _Searched.model_validate(found.body_json).hits)
+            for case_id, found in searched.items()
+            if _error(found) is None
+        },
     )
 
 
@@ -320,6 +332,8 @@ def _case_record(
         model_calls=tuple(line.source for line in calls),
         cost_usd=None if any(cost is None for cost in costs) else sum(cost for cost in costs if cost is not None),
         score=score_case(gold_section, ask_reply, search_sections, failure_label),
+        # A declined ask carries the app's sentence that it declines, which is not an answer to judge.
+        answer=reply.answer if reply is not None and reply.abstain_reason is None else None,
     )
 
 

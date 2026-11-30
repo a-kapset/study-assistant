@@ -1,4 +1,5 @@
-"""API tests of the judge model on the running stack: a real explanation of the app, judged through the LLM proxy.
+"""API tests of the judge model on the running stack: a real explanation and a real answer of the app, judged
+through the LLM proxy.
 
 A learner the test registers answers the first question of the invented course ``lumen_moths`` wrongly and asks for
 the explanation; the app's model call and the judge's call are both answered by the proxy from recordings of the
@@ -9,14 +10,18 @@ case, the judge's client reaches the proxy's route, and a real reply of the judg
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx2
 import pytest
 import yaml
 
+from evalharness.datasets.qa_set import QaCase
 from evalharness.datasets.question_bank import BankQuestion, read_question_bank
 from evalharness.exam_client import ExamClient, Learner
+from evalharness.judge.answer_set import answered_case
 from evalharness.judge.cases import explained_case, first_wrong_selection
 from evalharness.judge.explanation import JudgeCase, JudgeFailed, judge_explanation
 from evalharness.judge.rubric import Rubric, load_rubric
+from evalharness.judge.subject import judge_case
 from evalharness.proxy.faults import FaultKind, fault_suffix
 from evalharness.proxy.ledger import read_ledger
 from evalharness.settings import HarnessSettings, StackSettings
@@ -25,6 +30,9 @@ from evalharness.settings import HarnessSettings, StackSettings
 COURSE = "lumen_moths"
 _RUBRIC_FILE = Path(__file__).parents[2] / "rubrics" / "explanation_v2.toml"
 _EXPLAIN_TIMEOUT_S = 90.0
+_ANSWER_RUBRIC_FILE = Path(__file__).parents[2] / "rubrics" / "answer_v2.toml"
+# A question the invented demo course answers; the reply of the app's model to it is recorded.
+_DEMO_QUESTION = "How many barges does each player receive?"
 
 
 @pytest.fixture
@@ -114,3 +122,37 @@ def test_a_failed_judge_call_is_reported_as_not_judged(
         judge_explanation(rubric, case, model=settings.judge_model, proxy_url=proxy_url, request_id=request_id)
 
     assert failed.value.request_id == request_id, f"the error does not name its call: {failed.value}"
+
+
+@pytest.mark.covers("US-022", "AC-8")
+def test_a_real_answer_gets_a_reasoned_verdict_on_every_check_of_the_rubric_of_answers(
+    proxy_url: str, settings: HarnessSettings, proxy_in_front: None
+) -> None:
+    """Asks the invented demo course a question it answers, and judges the app's answer by the rubric of answers;
+    the proxy answers the app's model call and the judge's call from recorded replies of the real models.
+
+    What it checks: the judge returns, for every check of the rubric of answers, a yes or no with a reasoning that
+    is not empty, and the proxy's ledger has the call as a replayed call of the judge model.
+    What a result tells: a pass means an answer of the running app, joined with the passages its search found,
+    becomes a case the real judge model replies to in the shape the harness reads. A replay miss means the answer,
+    the passages, the rubric or the message format changed: record again and read the new verdicts. Another
+    failure points to the reading of the reply or to how the case is built from the two responses.
+    Why it is worth having: the unit tests build the case and the replies by hand; only this test joins a real
+    search response and a real ask response and sends a real judge reply through the reading, at no cost.
+    """
+    rubric = load_rubric(_ANSWER_RUBRIC_FILE)
+    question = QaCase(id="evalharness_demo", question=_DEMO_QUESTION, gold_section=None)
+    request_id = "evalharness-judge-answer-recorded"
+    with httpx2.Client(base_url=str(settings.sut_base_url), timeout=settings.request_timeout_s, trust_env=False) as app:
+        case = answered_case(app, "demo", question, "evalharness-judge-answer-ask")
+
+    verdicts = judge_case(rubric, case, model=settings.judge_model, proxy_url=proxy_url, request_id=request_id)
+
+    line = [line for line in read_ledger(settings.proxy_ledger_file) if line.request_id == request_id][-1]
+    reasoned = {check for check, verdict in verdicts.items() if verdict.reasoning.strip()}
+    assert reasoned == {dimension.id for dimension in rubric.dimensions}, (
+        f"checks without a reasoned verdict: {verdicts}"
+    )
+    assert (line.source, line.model_requested) == ("cassette", settings.judge_model), (
+        f"not a replayed judge call: {line}"
+    )

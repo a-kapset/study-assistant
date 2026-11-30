@@ -1212,6 +1212,48 @@ counts and named in the report; it is never counted as "no". The numbers of the 
 kept in the judge record together with the judge's model, the rubric version, a fingerprint of the message the judge
 is sent and the hash of the labels file.
 
+## Judged answers
+
+Code: [`src/evalharness/judge/judged_answers.py`](src/evalharness/judge/judged_answers.py).
+
+The judge answers every check of the rubric of answers for every ask of an answer run that the app answered. An
+ask the app declined, an ask that failed and an answer the judge gave no usable reply for have no verdict and are
+in no share; they are counted next to it.
+
+**Pass share of a check**, $p_c$ — the share of the judged answers of the first repetition that pass check $c$:
+
+```math
+p_c = \frac{1}{|J|} \sum_{i \in J} v_{i,c}
+```
+
+where
+
+- $J$ — the questions whose answer in the first repetition was judged; $|J|$ — their number;
+- $v_{i,c}$ — 1 when the judge answered "yes" to check $c$ for the answer to question $i$, otherwise 0.
+
+$p_c$ is printed with its Wilson interval. Only the first repetition is counted, so every question gives one
+answer: the answers to one question in several repetitions are not independent, and counted together they would
+give an interval narrower than the data allows. The same share is printed for each exact verdict of the answer run
+(the answer cites the gold section, cites another section, or answers a question the course does not answer), with
+$J$ narrowed to the answers of that verdict.
+
+**Stable share of a check over repetitions**, $s_c$ — the share of questions whose verdict on check $c$ was the
+same in every repetition:
+
+```math
+s_c = \frac{1}{|J^{*}|} \sum_{i \in J^{*}} \mathbf{1}\bigl[\, |\{ v_{i,c,1}, \dots, v_{i,c,m} \}| = 1 \,\bigr]
+```
+
+where
+
+- $`J^{*}`$ — the questions answered by the app and judged in every repetition; $`|J^{*}|`$ — their number;
+- $v_{i,c,r}$ — the judge's answer to check $c$ for the answer to question $i$ in repetition $r$;
+- $m$ — the number of repetitions; with one repetition $s_c$ is not measured;
+- $\mathbf{1}[\dots]$ — 1 when the condition in the brackets is true, otherwise 0.
+
+$s_c$ is printed with its Wilson interval. A changed verdict may come from the app's model, which writes a new
+answer in every repetition, or from the judge; the two are not told apart here.
+
 ## Relations on a judged verdict
 
 Code: [`src/evalharness/relations/judged_form.py`](src/evalharness/relations/judged_form.py). What the relations
@@ -1258,6 +1300,10 @@ When every difference $`k^{t}_{i} - k^{c}_{i}`$ is the same, there is no interva
 that difference is negative.
 
 ## Changes
+
+- **2026-11-30 — judged answers.** New: the share of the answers of an answer run that pass a check of the judge,
+  on the first repetition and per exact verdict, and the share of questions whose verdict is the same in every
+  repetition.
 
 - **2026-11-29 — relations on a judged verdict.** New: the share of cases that keep their results in a control and
   after a transformation, the change between the two with its interval, and the verdict of the relation.

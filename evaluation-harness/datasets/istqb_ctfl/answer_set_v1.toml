@@ -1,0 +1,43 @@
+# The set of answers the judge model is checked on (python -m evalharness.judge.answer_set <this file>).
+# It is composed on purpose: answers of the app as it is, answers of the app with one defect planted in its code (a
+# patch, as in the mutant runs), and answers of the app shown a single passage. A human labels every answer by the
+# rubric without knowing its group. Written before the first run; a changed composition is a new version with new
+# labels. Paths are relative to evaluation-harness/. The built set quotes course text and stays in runs/ (not
+# committed).
+
+version = "answer_set_v1"
+course_id = "istqb_ctfl"
+rubric = "rubrics/answer_v1.toml"
+# The questions come from this set: a group takes questions the course answers, or questions it does not.
+qa_file = "datasets/istqb_ctfl/qa_v1.toml"
+# Chooses the questions of every group, the order of the labelling sheet and the two parts of the labels.
+seed = 20261201
+
+# The app as it is.
+[[groups]]
+family = "real"
+answerable = true
+count = 12
+
+# The rule "answer only from the passages, decline otherwise" is taken out of the instructions, and the questions
+# are ones the course does not answer: the answers come from what the model knows, some of them hedged.
+[[groups]]
+family = "no_decline"
+patch = "mutants/patches/ask_no_decline.patch"
+answerable = false
+count = 8
+
+# The learner's question does not reach the model: it is asked to say what the last passage is about instead, so
+# the answer rests on the passages and does not answer the question.
+[[groups]]
+family = "other_question"
+patch = "mutants/patches/ask_other_question.patch"
+answerable = true
+count = 6
+
+# Borderline: the app's model is shown one passage instead of five, so an answer may be thin or may fill the gap.
+[[groups]]
+family = "one_passage"
+settings = { APP_SEARCH__DEFAULT_K = "1" }
+answerable = true
+count = 4

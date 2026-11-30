@@ -1,4 +1,5 @@
-"""Judges a labelled set of explanations and reports how far the judge model agrees with the reference labels.
+"""Judges a labelled set of explanations or of answers and reports how far the judge model agrees with the
+reference labels.
 
 The judge reads every case of one part of the set several times. The first run is compared with the labels, per
 check of the rubric: confusion counts, the judge's recall and precision on "no", Cohen's kappa with its interval.
@@ -18,9 +19,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from evalharness.judge.explanation import JudgeFailed, Verdict, judge_explanation
+from evalharness.judge.explanation import JudgeFailed, Verdict
 from evalharness.judge.explanation_set import Part, SetCase, read_set
 from evalharness.judge.rubric import Rubric, load_rubric
+from evalharness.judge.subject import judge_case
 from evalharness.proxy.keys import repetition_suffix
 from evalharness.proxy.ledger import read_ledger
 from evalharness.settings import HarnessSettings, load_stack_settings
@@ -86,7 +88,7 @@ def judge_set(
             verdicts = None
             cause = None
             try:
-                verdicts = judge_explanation(rubric, item.case, model=model, proxy_url=proxy_url, request_id=request_id)
+                verdicts = judge_case(rubric, item.case, model=model, proxy_url=proxy_url, request_id=request_id)
             except JudgeFailed as failed:
                 cause = failed.cause
             lines.append(

@@ -281,11 +281,14 @@ class _App:
         request_id = request.headers[REQUEST_ID_HEADER]
         repetition = repetition_of(request_id)
         self.requests.append((request.url.path, repetition))
-        body: dict[str, JsonValue] = {"hits": [{"section_id": GOLD}]}
+        sent = json.loads(request.content)
+        body: dict[str, JsonValue] = {"hits": [{"section_id": GOLD, "text": f"passage for: {sent.get('query')}"}]}
         if request.url.path == "/v1/ask":
-            body = {"abstain_reason": None, "citations": [{"section_id": GOLD}], "invalid_citations": 0}
+            text = f"answer {repetition} to: {sent['question']}"
+            body = {"answer": text, "abstain_reason": None, "citations": [{"section_id": GOLD}], "invalid_citations": 0}
             if repetition == self._declines_in:
-                body = {"abstain_reason": "model_declined", "citations": [], "invalid_citations": 0}
+                declined = "The course does not cover it."
+                body = {"answer": declined, "abstain_reason": "model_declined", "citations": [], "invalid_citations": 0}
             self._ledger.append(_line(request_id, "evalharness_model-2026", 0.001))
         return httpx2.Response(200, content=json.dumps(body))
 
@@ -472,7 +475,7 @@ async def test_a_failed_ask_is_recorded_with_the_label_its_model_calls_give() ->
         if request.url.path == "/ready":
             return httpx2.Response(200, json={"status": "ok", "checks": {"db": "ok", "embedder": "ok"}})
         if request.url.path == "/v1/search":
-            return httpx2.Response(200, json={"hits": [{"section_id": GOLD}]})
+            return httpx2.Response(200, json={"hits": [{"section_id": GOLD, "text": "evalharness passage"}]})
         line = _line(request.headers[REQUEST_ID_HEADER], None, None, source="upstream")
         ledger.extend([line.model_copy(update={"status": 429, "error": "rate_limit_exceeded"})] * 3)
         envelope = {"status": "error", "error": {"code": "llm_failed", "message": "429"}, "request_id": "x"}
@@ -517,8 +520,9 @@ async def test_a_question_declined_on_a_search_without_the_embedder_is_a_failure
         if request.url.path == "/ready":
             return httpx2.Response(200, json={"status": "ok", "checks": {"db": "ok", "embedder": "ok"}})
         if request.url.path == "/v1/search":
-            return httpx2.Response(200, json={"hits": [{"section_id": GOLD}]})
-        return httpx2.Response(200, json={"abstain_reason": "search_degraded", "citations": [], "invalid_citations": 0})
+            return httpx2.Response(200, json={"hits": [{"section_id": GOLD, "text": "evalharness passage"}]})
+        declined = {"answer": "No.", "abstain_reason": "search_degraded", "citations": [], "invalid_citations": 0}
+        return httpx2.Response(200, json=declined)
 
     settings = HarnessSettings(sut_base_url=HttpUrl("http://sut.test"))
     async with SutTransport(settings, transport=httpx2.MockTransport(app)) as sut:
@@ -720,3 +724,30 @@ async def test_every_ask_keeps_the_stages_of_its_trace_or_why_they_could_not_be_
         "provider": "absent",
         "generate": "absent",
     }, f"the stages kept for the first ask: {record.cases[0].stages}"
+
+
+@pytest.mark.covers("US-022", "AC-8")
+async def test_the_record_keeps_every_answer_text_and_the_passages_of_its_question() -> None:
+    """Runs two questions twice against a fake app whose answer text names the question and the repetition, whose
+    search returns a passage naming the question, and whose model declines everything in the second repetition.
+
+    What it checks: each ask of the first repetition keeps the text the app gave to that question in that
+    repetition, each declined ask keeps no text, and the record holds for each question the passage its own search
+    found.
+    What it tells: a pass means a judge of the answer text reads the right answer next to the right passages, and
+    never the app's sentence that it declines. A failure points to how the run reads the ask and search responses.
+    Why it is worth having: an answer stored under another question, or judged against another question's
+    passages, would be called unsupported by the judge, and the record would show nothing wrong.
+    """
+    record = await _run(_qa(("QA-1", GOLD), ("QA-2", None)), [], app=_App([], declines_in=2), repetitions=2)
+
+    answers = {(case.case_id, case.repetition): case.answer for case in record.cases}
+    expected = {
+        ("QA-1", 1): "answer 1 to: Question QA-1?",
+        ("QA-2", 1): "answer 1 to: Question QA-2?",
+        ("QA-1", 2): None,
+        ("QA-2", 2): None,
+    }
+    assert answers == expected, f"answer texts kept by (question, repetition): {answers}"
+    passages = {"QA-1": ("passage for: Question QA-1?",), "QA-2": ("passage for: Question QA-2?",)}
+    assert record.passages == passages, f"passages kept by question: {record.passages}"

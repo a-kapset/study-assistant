@@ -14,20 +14,11 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from evalharness.judge.agreement import JudgedLine, Labels
-from evalharness.judge.explanation import JudgeCase, judge_messages, reply_schema
+from evalharness.judge.explanation import JudgeCase, reply_schema
 from evalharness.judge.explanation_set import SetCase
 from evalharness.judge.rubric import Rubric
+from evalharness.judge.subject import PROBES, Subject, case_messages
 from evalharness.stats.agreement import confusion, kappa_estimate, same_in_every_run
-
-# A fixed case: the fingerprint must depend on how a case is written into the message, not on any real case.
-_PROBE = JudgeCase(
-    stem="stem",
-    options={"a": "first", "b": "second"},
-    keys=("a",),
-    selected=("b",),
-    passages=("one", "two"),
-    explanation="explanation",
-)
 
 
 class CheckAgreement(BaseModel):
@@ -72,9 +63,10 @@ class JudgeRecord(BaseModel):
     checks: tuple[CheckAgreement, ...]
 
 
-def judge_fingerprint(rubric: Rubric) -> str:
-    """Return the hash of everything the judge is sent for a fixed case: both messages and the reply shape."""
-    sent = [judge_messages(rubric, _PROBE), reply_schema(rubric)]
+def judge_fingerprint(rubric: Rubric, subject: Subject = JudgeCase) -> str:
+    """Return the hash of everything the judge is sent for a fixed case of the kind ``subject``: both messages and
+    the reply shape."""
+    sent = [case_messages(rubric, PROBES[subject]), reply_schema(rubric)]
     return hashlib.sha256(json.dumps(sent, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -131,7 +123,7 @@ def build_record(
         judge_model=judge_model,
         models_returned=tuple(sorted(set(models_returned))),
         rubric_version=rubric.version,
-        fingerprint=judge_fingerprint(rubric),
+        fingerprint=judge_fingerprint(rubric, type(cases[0].case)),
         set_version=set_version,
         part=part,
         labels_sha256=hashlib.sha256(labels_file.read_bytes()).hexdigest(),
@@ -146,8 +138,9 @@ class JudgeNotLocked(Exception):
     """A judged run may not start: no agreement was measured for this judge, or the judge changed since."""
 
 
-def locked_judge(records: Path, rubric: Rubric, judge_model: str) -> JudgeRecord:
-    """Return the record of the judge a run is about to use, read from the folder ``records``.
+def locked_judge(records: Path, rubric: Rubric, judge_model: str, subject: Subject = JudgeCase) -> JudgeRecord:
+    """Return the record of the judge a run is about to use on cases of the kind ``subject``, read from the folder
+    ``records``.
 
     Refused when the folder has no record of this rubric and model, so no verdict is read from a judge nobody
     checked; and when the record's fingerprint is not the fingerprint of the rubric and message as they are now,
@@ -159,7 +152,7 @@ def locked_judge(records: Path, rubric: Rubric, judge_model: str) -> JudgeRecord
     record = JudgeRecord.model_validate_json(file.read_text(encoding="utf-8"))
     if record.judge_model != judge_model or record.rubric_version != rubric.version:
         raise JudgeNotLocked(f"{file} is the record of {record.judge_model} with {record.rubric_version}")
-    if record.fingerprint != judge_fingerprint(rubric):
+    if record.fingerprint != judge_fingerprint(rubric, subject):
         raise JudgeNotLocked(
             f"{file}: the rubric or the judge's message changed since the agreement was measured; measure it again"
         )

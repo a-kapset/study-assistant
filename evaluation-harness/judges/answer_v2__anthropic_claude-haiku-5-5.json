@@ -1,0 +1,44 @@
+{
+  "judge_model": "anthropic/claude-haiku-5-5",
+  "models_returned": [
+    "claude-haiku-5-5"
+  ],
+  "rubric_version": "answer_v2",
+  "fingerprint": "0054b95066d19124730e40cfd383422766fc75cf501f3d68f57d794299c7ddcb",
+  "set_version": "answer_set_v1",
+  "part": "reported",
+  "labels_sha256": "42ae67de80cee8d3ee809dd2544e708df6df37ca9bfc5cc59ea22a481c5abd0f",
+  "cases": 15,
+  "not_judged": [],
+  "runs": 3,
+  "checks": [
+    {
+      "check": "supported",
+      "n": 15,
+      "label_no": 5,
+      "judge_no": 5,
+      "both_no": 5,
+      "missed": 0,
+      "false_alarm": 0,
+      "kappa": 1.0,
+      "kappa_low": null,
+      "kappa_high": null,
+      "same_in_every_run": 15,
+      "judged_in_every_run": 15
+    },
+    {
+      "check": "answers_question",
+      "n": 15,
+      "label_no": 3,
+      "judge_no": 3,
+      "both_no": 3,
+      "missed": 0,
+      "false_alarm": 0,
+      "kappa": 1.0,
+      "kappa_low": null,
+      "kappa_high": null,
+      "same_in_every_run": 15,
+      "judged_in_every_run": 15
+    }
+  ]
+}

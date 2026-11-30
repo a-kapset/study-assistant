@@ -1,8 +1,10 @@
 """The record of one answer run over a Q&A set: what every question got from the app in each repetition, how it
 scored, and the values needed to decide later whether two runs may be compared.
 
-It holds no question or answer text: answers quote the course, and a case id is enough to find its question in the
-set's file. Answer records go to their own folder, apart from the retrieval records the retrieval runner counts.
+It holds no question text: a case id is enough to find its question in the set's file. It does hold the answers and
+the passages they were written from, because a judge of the answer text needs both; they quote the course, so the
+records stay on the local machine. Answer records go to their own folder, apart from the retrieval records the
+retrieval runner counts.
 """
 
 from datetime import datetime
@@ -58,6 +60,9 @@ class AnswerCaseRecord(_Strict):
     stages: dict[StageName, str] | None = None
     # Why the stages could not be read: no trace id, the store never held the whole trace, or a trace not of one ask.
     trace_error: str | None = None
+    # The text the learner got when the app answered; None when it declined or the ask failed. Read by the judge of
+    # answers. Records made before answers were judged have none.
+    answer: str | None = None
 
 
 class AnswerRunRecord(_Strict):
@@ -85,6 +90,10 @@ class AnswerRunRecord(_Strict):
     # One per repetition, in order.
     summaries: tuple[AnswerSummary, ...]
     cases: tuple[AnswerCaseRecord, ...]
+    # The texts of the passages a search for each question found, by case id, in the order found: with the app's
+    # own search settings these are the passages every answer to the question was written from. A question whose
+    # search failed has no entry. None in records made before answers were judged.
+    passages: dict[str, tuple[str, ...]] | None = None
 
 
 def write_answer_record(record: AnswerRunRecord, answers_dir: Path) -> Path:
