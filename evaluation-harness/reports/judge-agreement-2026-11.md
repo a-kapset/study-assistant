@@ -80,6 +80,31 @@ It missed nothing and raised more false alarms. The intervals of the two models 
 does not show that either agrees better; it shows no reason to pay more. One call cost USD 0.0093 against
 USD 0.00058.
 
+## The labels against themselves
+
+The judge is compared with the labels, so the labels are taken as the truth. A person does not label the same case
+the same way every time, least of all a borderline one; if the labels differed from themselves as often as the
+judge differs from them, the judge would already be as good as the labels allow. To see which it is, 12 of the 54
+explanations were labelled a second time on 2026-11-30, one day after the first labelling, by the author: drawn per
+group by a seed (3 real, 2 + 2 + 1 + 2 + 2 of the five other groups), shuffled and given new numbers, on a sheet
+without the group or the first number of a case.
+
+| Check | Same label both times | 95 % interval | "no" first / second | kappa |
+|---|---|---|---|---|
+| right_answer | 12 of 12 | 0.76 to 1.00 | 3 / 3 | 1.00 |
+| learner_choice | 11 of 12 | 0.65 to 0.99 | 1 / 2 | 0.62 (0.00 to 1.00) |
+| supported | 12 of 12 | 0.76 to 1.00 | 5 / 5 | 1.00 |
+
+The one case labelled differently is a question with two correct options where the learner chose one right and
+one wrong option: the explanation says the learner chose the wrong one and calls the other correct, without saying
+that the learner chose it too. The rubric does not decide whether that deals with the learner's choice; the judge
+said yes in all three runs.
+
+On `supported`, the check where the judge agrees with the labels least (kappa 0.74, verdicts moving between
+runs), the two labellings agree in all 12 cases. So the judge's disagreements on that check are not explained by
+labels that waver: they are the judge's. Twelve cases and one day between the labellings are little: the intervals
+start at 0.65 to 0.76, and some labels may have been remembered.
+
 ## How sure this is
 
 - **Few "no".** The reported part holds 3, 4 and 8 "no" per check. "Found all, no false alarm" on 3 or 4 defects is
@@ -88,9 +113,9 @@ USD 0.00058.
 - **`supported` moves between runs.** In 4 of 27 cases the verdict was not the same in all three runs (Wilson
   interval of the stable share: 0.68 to 0.94). A single verdict on this check is not firm; a rate over many
   explanations is more so.
-- **One set of labels.** How far the labels agree with themselves is not measured yet (a second labelling of 10 to
-  15 cases is planned). Where judge and labels differ, either may be the one that is wrong; the disagreements are
-  listed with the judge's reasoning in the local agreement reports.
+- **One person's labels.** A second labelling of 12 cases by the same person agreed with the first in 35 of 36
+  labels (see above); nobody else labelled the set. Where judge and labels differ, either may be the one that is
+  wrong; the disagreements are listed with the judge's reasoning in the local agreement reports.
 - **One course, planted defects.** The "no" cases come mostly from five planted defects of one app on one course.
   Defects of other kinds, and explanations of another course, were not judged.
 - **The borderline group did not stay borderline.** `thin_evidence` was planned as the hard group; the labels call
@@ -119,3 +144,5 @@ poetry run python -m evalharness.judge.agreement runs/judge/explanation_set_v1 -
 ```
 
 with the LLM proxy replaying from the folder the judge's calls were recorded into (see the README, "Judge model").
+The second labelling: `python -m evalharness.judge.relabel compare runs/judge/explanation_set_v1 --rubric rubrics/explanation_v2.toml`
+(its sheet was drawn with `draw ... --seed 20261130 real=3 key_as_choice=2 wrong_key=2 first_key_only=1 unsupported=2 thin_evidence=2`).

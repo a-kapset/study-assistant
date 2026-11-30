@@ -1212,6 +1212,13 @@ counts and named in the report; it is never counted as "no". The numbers of the 
 kept in the judge record together with the judge's model, the rubric version, a fingerprint of the message the judge
 is sent and the hash of the labels file.
 
+**Agreement of the labels with themselves** ([`src/evalharness/judge/relabel.py`](src/evalharness/judge/relabel.py))
+— the same confusion counts and $\kappa$, with a second labelling of some cases by the same person in the place of
+the judge: $a$ and $d$ are the cases labelled "no" and "yes" both times, $b$ and $c$ the cases whose label changed.
+The share $(a + d) / n$ of cases labelled the same both times is printed with its Wilson interval, where $n$ is
+the number of cases labelled twice. It bounds what a judge can be asked for: a judge cannot be expected to agree
+with the labels better than they agree with themselves.
+
 ## Judged answers
 
 Code: [`src/evalharness/judge/judged_answers.py`](src/evalharness/judge/judged_answers.py).
@@ -1300,6 +1307,9 @@ When every difference $`k^{t}_{i} - k^{c}_{i}`$ is the same, there is no interva
 that difference is negative.
 
 ## Changes
+
+- **2026-11-30 — agreement of the labels with themselves.** New: the judge-agreement numbers applied to a second
+  labelling of some cases against the first one.
 
 - **2026-11-30 — judged answers.** New: the share of the answers of an answer run that pass a check of the judge,
   on the first repetition and per exact verdict, and the share of questions whose verdict is the same in every

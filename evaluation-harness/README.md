@@ -596,6 +596,21 @@ repeated command is answered from the recordings, so the proxy must record, or r
 were recorded into. When no case was judged, nothing is written. The result of 2026-11 is in
 `reports/judge-agreement-2026-11.md`.
 
+### The labels against themselves
+
+```powershell
+poetry run python -m evalharness.judge.relabel draw runs/judge/explanation_set_v1 --rubric rubrics/explanation_v2.toml --seed 20261130 real=3 unsupported=2
+poetry run python -m evalharness.judge.relabel compare runs/judge/explanation_set_v1 --rubric rubrics/explanation_v2.toml
+```
+
+The labels are the reference the judge is measured against, and a person does not label the same case the same
+way every time. `draw` picks the named number of cases of each group by the seed and writes a second sheet and an
+empty table to `<set>/relabel/`, shuffled and under new numbers (the first numbers stay in `key.json`), to be
+labelled again without looking at the first labels. `compare` writes `self_agreement_<rubric>.md` there: per
+check, in how many cases both labellings agree, with the interval, Cohen's kappa, and every case labelled
+differently. Where the labels agree with themselves, a disagreement of the judge is the judge's; where they do
+not, the judge cannot be expected to agree with them better than they agree with themselves.
+
 ### Relations on the judge's verdicts
 
 ```powershell
