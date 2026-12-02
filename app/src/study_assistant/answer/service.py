@@ -6,6 +6,7 @@ answers from what it knows, without a search: the same questions answered both w
 """
 
 from collections.abc import Sequence
+from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -81,15 +82,18 @@ class Answerer:
         self._k = search_settings.default_k
         self._min_score = search_settings.min_score
 
-    async def answer(self, course: CourseManifest, question: str) -> Answer:
+    async def answer(self, course: CourseManifest, question: str, learner_id: UUID | None = None) -> Answer:
         """Return the answer to ``question`` about ``course``.
+
+        In the grounded mode, with ``learner_id`` the passages are searched in that learner's uploads too;
+        without it, in the course material only.
 
         A failed model call raises an ``LlmError``; a failed search raises the search's own errors.
         """
         if self._mode == "ungrounded":
             text = await self._answer_from_memory(course, question)
             return Answer(answer=text, abstain_reason=None, citations=[], invalid_citations=0)
-        return await self._answer_from_passages(course, question)
+        return await self._answer_from_passages(course, question, learner_id)
 
     async def _answer_from_memory(self, course: CourseManifest, question: str) -> str:
         """Ask the model without any course passage and return the text of its reply.
@@ -104,7 +108,7 @@ class Answerer:
                 raise EmptyAnswerError
             return text
 
-    async def _answer_from_passages(self, course: CourseManifest, question: str) -> Answer:
+    async def _answer_from_passages(self, course: CourseManifest, question: str, learner_id: UUID | None) -> Answer:
         """Search the course, and answer only from the passages found, or decline when none is close enough.
 
         A search ranked by words only, because the embedding server could not be reached, is declined without
@@ -117,7 +121,7 @@ class Answerer:
         have the asked-for form raises ``MalformedAnswerError``; one without answer text ``EmptyAnswerError``. The
         model call and the reading of its reply are one span of the request's trace, after the search's own span.
         """
-        result = await self._search.search(course.id, question, self._k, self._min_score)
+        result = await self._search.search(course.id, question, self._k, self._min_score, learner_id)
         if result.degraded_reason == "embedder_unavailable":
             return Answer(
                 answer=SEARCH_DEGRADED_ANSWER, abstain_reason="search_degraded", citations=[], invalid_citations=0
@@ -176,4 +180,5 @@ def _citation(hit: SearchHit) -> Citation:
         source_file=hit.source_file,
         page_start=hit.page_start,
         page_end=hit.page_end,
+        origin=hit.origin,
     )

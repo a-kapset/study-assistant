@@ -168,6 +168,9 @@ services:
       APP_SEARCH__STRATEGY: ${APP_SEARCH__STRATEGY:?set APP_SEARCH__STRATEGY in .env, see .env.example}
       APP_SEARCH__RERANK: ${APP_SEARCH__RERANK:?set APP_SEARCH__RERANK in .env, see .env.example}
       APP_ASK__MODE: ${APP_ASK__MODE:?set APP_ASK__MODE in .env, see .env.example}
+      # The limits of one file a learner uploads.
+      APP_UPLOADS__MAX_BYTES: ${APP_UPLOADS__MAX_BYTES:?set APP_UPLOADS__MAX_BYTES in .env, see .env.example}
+      APP_UPLOADS__MAX_PAGES: ${APP_UPLOADS__MAX_PAGES:?set APP_UPLOADS__MAX_PAGES in .env, see .env.example}
       # The embedding model; the vectors' space is named after it.
       APP_EMBEDDING__MODEL: ${APP_EMBEDDING__MODEL}
       APP_EMBEDDING__REVISION: ${APP_EMBEDDING__REVISION}

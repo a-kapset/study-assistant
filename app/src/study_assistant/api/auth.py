@@ -28,3 +28,30 @@ def learner_dependency(learners: Learners) -> Callable[[HTTPAuthorizationCredent
         return learner_id
 
     return current_learner
+
+
+def optional_learner_dependency(
+    learners: Learners,
+) -> Callable[[HTTPAuthorizationCredentials | None], Awaitable[UUID | None]]:
+    """Build the dependency for endpoints that work without a learner and do more with one.
+
+    A request without a bearer key gets ``None``. A request with a key no learner has is answered 401 before
+    the endpoint runs: a mistyped key must not quietly act as no key at all, or the learner would get an
+    answer without their own material and never learn why.
+    """
+    bearer = HTTPBearer(auto_error=False, description="Optional: the key the learner got when registered.")
+
+    async def learner_or_none(
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    ) -> UUID | None:
+        """Return the learner the key belongs to, ``None`` without a key, or refuse a key nobody has."""
+        if credentials is None:
+            return None
+        learner_id = await learners.authenticate(credentials.credentials)
+        if learner_id is None:
+            raise HTTPException(
+                status_code=401, detail="The bearer key belongs to no learner", headers={"WWW-Authenticate": "Bearer"}
+            )
+        return learner_id
+
+    return learner_or_none

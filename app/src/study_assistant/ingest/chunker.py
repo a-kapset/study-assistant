@@ -15,11 +15,15 @@ from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib.metadata import version
+from typing import Literal
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from study_assistant.courses.models import SourceAuthority
 from study_assistant.ingest.structure import DocumentStructure, Objective, Section
+
+# Whose word a chunk is: a course source's authority from the manifest, or "learner" for a learner's own upload.
+type ChunkAuthority = SourceAuthority | Literal["learner"]
 
 CHUNKER_NAME = "sections-recursive"
 # Revision of the rules that turn a source into chunks: text cleaning, structure and splitting. Raise it with any
@@ -54,7 +58,7 @@ class Chunk:
     page_end: int
     language: str
     source_hash: str
-    source_authority: SourceAuthority
+    source_authority: ChunkAuthority
     chunker_version: str
 
 
@@ -71,7 +75,7 @@ def chunk_source(
     *,
     course_id: str,
     language: str,
-    authority: SourceAuthority,
+    authority: ChunkAuthority,
     size: ChunkSize,
     content_sections: re.Pattern[str] | None = None,
 ) -> tuple[Chunk, ...]:

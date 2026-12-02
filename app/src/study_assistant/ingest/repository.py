@@ -3,6 +3,10 @@
 Every statement names the course, so writing one course can never change another course's rows, even where
 both courses have a file of the same name. Vectors go to the table of their embedding space, which the
 migration run created; its name comes from the space, never from a request.
+
+A course also holds the documents its learners uploaded. Ingestion works on the course material only: every
+statement here reads, counts and deletes documents without an owner, so ingesting a course again never removes
+or counts a learner's upload.
 """
 
 from collections.abc import AsyncGenerator, Sequence
@@ -14,18 +18,24 @@ from study_assistant.db import Connection, Database
 from study_assistant.embed.base import EmbeddingSpace
 from study_assistant.ingest.service import CorpusCounts, Edition, PreparedDocument, StoredCourse
 
+# A chunk's document, which says whose the chunk is; "d.learner_id IS NULL" then keeps the course material.
+_DOCUMENT_OF_CHUNK = "JOIN documents d ON d.course_id = c.course_id AND d.source_file = c.source_file"
+
 # Sections are counted only when they have a heading: the text before a file's first heading is not a section.
-_COUNTS = """
+# Uploads have no sections or objectives, so only the documents and the chunks need the owner condition.
+_COUNTS = f"""
 SELECT
-    (SELECT count(*) FROM documents WHERE course_id = %(course)s),
+    (SELECT count(*) FROM documents WHERE course_id = %(course)s AND learner_id IS NULL),
     (SELECT count(*) FROM sections WHERE course_id = %(course)s AND section_id IS NOT NULL),
     (SELECT count(*) FROM learning_objectives WHERE course_id = %(course)s),
-    (SELECT count(*) FROM chunks WHERE course_id = %(course)s)
+    (SELECT count(*) FROM chunks c {_DOCUMENT_OF_CHUNK} WHERE c.course_id = %(course)s AND d.learner_id IS NULL)
 """
 
+# Without the owner condition an ingestion would take every upload for a document the manifest no longer lists,
+# and delete it.
 _EDITIONS = """
 SELECT source_file, sha256, chunker_version, parser, parser_version, engine_version, rules_sha256
-FROM documents WHERE course_id = %s
+FROM documents WHERE course_id = %s AND learner_id IS NULL
 """
 
 _SAVE_COURSE = """
@@ -56,15 +66,23 @@ VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 # The vector statements name the space's table, so they are composed with it as an identifier.
-_CHUNKS_WITHOUT_VECTORS = """
-SELECT c.chunk_id FROM chunks c
-WHERE c.course_id = %s AND NOT EXISTS (SELECT 1 FROM {table} v WHERE v.chunk_id = c.chunk_id)
+_CHUNKS_WITHOUT_VECTORS = (
+    "SELECT c.chunk_id FROM chunks c "
+    + _DOCUMENT_OF_CHUNK
+    + """
+WHERE c.course_id = %s AND d.learner_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM {table} v WHERE v.chunk_id = c.chunk_id)
 """
+)
 
 # A list of floats arrives as a float array, which the cast turns into a vector of the table's length.
 _INSERT_VECTOR = "INSERT INTO {table} (chunk_id, course_id, embedding) VALUES (%s, %s, %s::vector)"
 
-_COUNT_VECTORS = "SELECT count(*) FROM {table} WHERE course_id = %s"
+_COUNT_VECTORS = (
+    "SELECT count(*) FROM {table} v JOIN chunks c ON c.chunk_id = v.chunk_id "
+    + _DOCUMENT_OF_CHUNK
+    + " WHERE v.course_id = %s AND d.learner_id IS NULL"
+)
 
 
 class PostgresCorpusStore:
@@ -122,7 +140,7 @@ class PostgresCourseWriter:
         """Delete these documents of this course; their sections, objectives and chunks go with them."""
         if source_files:
             await self._conn.execute(
-                "DELETE FROM documents WHERE course_id = %s AND source_file = ANY(%s)",
+                "DELETE FROM documents WHERE course_id = %s AND source_file = ANY(%s) AND learner_id IS NULL",
                 (self._course_id, list(source_files)),
             )
 

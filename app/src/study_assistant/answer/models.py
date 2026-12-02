@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from study_assistant.retrieval.models import PassageOrigin
+
 # Why an answer declines: no course passage was close enough, so the model was not called ("no_passages"); the
 # search could only rank passages by the question's words, which says too little about whether they answer it, so
 # the model was not called either ("search_degraded"); or the model read the passages found and said they do not
@@ -22,6 +24,8 @@ class Citation(BaseModel):
     source_file: str
     page_start: int
     page_end: int
+    # Whether the passage is course material or the asking learner's own upload.
+    origin: PassageOrigin
 
 
 class Answer(BaseModel):

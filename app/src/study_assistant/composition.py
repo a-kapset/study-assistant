@@ -17,13 +17,14 @@ from opentelemetry.sdk.trace import TracerProvider
 from study_assistant.answer.service import Answerer
 from study_assistant.api.admin import admin_router
 from study_assistant.api.ask import ask_router
-from study_assistant.api.auth import learner_dependency
+from study_assistant.api.auth import learner_dependency, optional_learner_dependency
 from study_assistant.api.config import config_router
 from study_assistant.api.courses import courses_router
 from study_assistant.api.exams import exams_router
 from study_assistant.api.health import health_router
 from study_assistant.api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware, add_request_id
 from study_assistant.api.search import search_router
+from study_assistant.api.uploads import uploads_router
 from study_assistant.courses.registry import load_courses
 from study_assistant.db import Database, PostgresDatabase
 from study_assistant.embed.base import Embedder
@@ -44,6 +45,8 @@ from study_assistant.retrieval.rerank import RemoteReranker, Reranker
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import Settings
 from study_assistant.tracing import TRACER_NAME
+from study_assistant.uploads.repository import PostgresUploadStore
+from study_assistant.uploads.service import Uploads, UploadStore
 
 DISTRIBUTION_NAME = "study-assistant"
 
@@ -59,6 +62,7 @@ def build_app(
     tracer_provider: TracerProvider | None = None,
     exam_store: ExamStore | None = None,
     learner_store: LearnerStore | None = None,
+    upload_store: UploadStore | None = None,
 ) -> FastAPI:
     """Build the app from ``settings``: logging first, then the courses, the database, the models and the routes.
 
@@ -66,9 +70,9 @@ def build_app(
     overlap that is not below the chunk size and a model provider the app does not know. Nothing reads the
     environment or connects anywhere: the database opens when the server starts, the embedding server is first
     called by an ingestion or a readiness check, and the model provider by the first question. Tests pass their own
-    ``database``, corpus ``store``, ``embedder``, ``search_store``, ``chat_model``, ``reranker``, ``exam_store`` and
-    ``learner_store``; otherwise the app uses PostgreSQL, the embedding server, the model provider and the rerank
-    server as configured in ``settings``.
+    ``database``, corpus ``store``, ``embedder``, ``search_store``, ``chat_model``, ``reranker``, ``exam_store``,
+    ``learner_store`` and ``upload_store``; otherwise the app uses PostgreSQL, the embedding server, the model
+    provider and the rerank server as configured in ``settings``.
     The reranker is used only when the settings turn reranking on; otherwise none is made and a given one is unused.
 
     Every request is traced into ``tracer_provider``: the request itself, each database query, each call to the
@@ -113,6 +117,17 @@ def build_app(
     explainer = Explainer(chat_model, search, settings.search, tracer)
     learners = Learners(learner_store if learner_store is not None else PostgresLearnerStore(db))
     exams = ExamService(exam_store if exam_store is not None else PostgresExamStore(db))
+    uploads = Uploads(
+        upload_store if upload_store is not None else PostgresUploadStore(db),
+        embedder,
+        size,
+        tracer,
+        max_bytes=settings.uploads.max_bytes,
+        max_pages=settings.uploads.max_pages,
+    )
+    current_learner = learner_dependency(learners)
+    # Search and ask work without a learner; with a learner's key they also use that learner's uploads.
+    learner_or_none = optional_learner_dependency(learners)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -144,9 +159,10 @@ def build_app(
     )
     app.include_router(health_router(db, embedder, reranker))
     app.include_router(courses_router(courses, corpus, embedder.space))
-    app.include_router(search_router(courses, search, settings.search))
-    app.include_router(ask_router(courses, answerer))
-    app.include_router(exams_router(courses, exams, explainer, learner_dependency(learners)))
+    app.include_router(search_router(courses, search, settings.search, learner_or_none))
+    app.include_router(ask_router(courses, answerer, learner_or_none))
+    app.include_router(exams_router(courses, exams, explainer, current_learner))
+    app.include_router(uploads_router(courses, uploads, current_learner))
     app.include_router(
         admin_router(courses, ingestor, exams, learners, settings.courses.source_dir, settings.admin.api_key)
     )

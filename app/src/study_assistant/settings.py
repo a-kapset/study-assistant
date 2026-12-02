@@ -257,6 +257,21 @@ class AskSettings(BaseModel):
     mode: Literal["grounded", "ungrounded"] = "grounded"
 
 
+class UploadSettings(BaseModel):
+    """The limits of one file a learner uploads; set as APP_UPLOADS__<FIELD>.
+
+    An upload is read, chunked and embedded inside the request, so both limits bound how long one request can
+    hold the server and how much memory it can take.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # The most bytes one file may have; a larger file is refused before it is read as a PDF.
+    max_bytes: int = Field(default=20_000_000, ge=1)
+    # The most pages one file may have; a longer file is refused before any page is read.
+    max_pages: int = Field(default=50, ge=1)
+
+
 class AdminSettings(BaseModel):
     """Access to the admin endpoints; set as APP_ADMIN__<FIELD>."""
 
@@ -392,6 +407,9 @@ class Settings(BaseSettings):
 
     # APP_ASK__*: how questions are answered.
     ask: AskSettings = Field(default_factory=AskSettings)
+
+    # APP_UPLOADS__*: the limits of one uploaded file.
+    uploads: UploadSettings = Field(default_factory=UploadSettings)
 
     # APP_EMBEDDING__*: the embedding model.
     embedding: EmbeddingSettings

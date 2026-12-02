@@ -92,7 +92,7 @@ async def test_nearest_returns_the_k_closest_passages_of_the_requested_course_wi
     passage_vectors = await embedder.aembed_documents(list(demo_chunks.values()))
     expected = sorted((_cosine(query, vector) for vector in passage_vectors), reverse=True)[:5]
 
-    passages = await search_store.nearest("demo", embedder.space, query, k=5)
+    passages = await search_store.nearest("demo", embedder.space, query, k=5, learner_id=None)
 
     foreign = [p.chunk_id for p in passages if p.chunk_id not in demo_chunks]
     assert foreign == [], f"the search of the demo course returned chunks of another course: {foreign}"
@@ -188,7 +188,7 @@ async def test_hybrid_puts_first_a_passage_that_holds_the_questions_word_but_is_
     last_by_meaning = (await _demo_by_meaning(postgres, embedder))[-1][0]
     word = _word_only_in(postgres, last_by_meaning)
 
-    fused = await search_store.hybrid("demo", embedder.space, _hybrid(word, k=1))
+    fused = await search_store.hybrid("demo", embedder.space, _hybrid(word, k=1), None)
 
     hits = [p.chunk_id for p in fused.passages]
     assert hits == [last_by_meaning], f"the chunk holding '{word}' should come first, got {hits}"
@@ -215,7 +215,7 @@ async def test_hybrid_leaves_out_a_passage_below_the_lowest_score_even_when_it_h
     min_score = (last_score + min(score for _, score in by_meaning if score > last_score)) / 2
     word = _word_only_in(postgres, last)
 
-    fused = await search_store.hybrid("demo", embedder.space, _hybrid(word, min_score=min_score))
+    fused = await search_store.hybrid("demo", embedder.space, _hybrid(word, min_score=min_score), None)
 
     below = [
         (p.chunk_id, p.score) for p in fused.passages if p.score is None or p.score < min_score or p.chunk_id == last
@@ -241,7 +241,7 @@ async def test_hybrid_ranks_by_words_the_passages_that_hold_any_word_of_the_ques
     by_meaning = await _demo_by_meaning(postgres, embedder)
     question = f"{_word_only_in(postgres, by_meaning[0][0])} {_word_only_in(postgres, by_meaning[-1][0])}"
 
-    fused = await search_store.hybrid("demo", embedder.space, _hybrid(question))
+    fused = await search_store.hybrid("demo", embedder.space, _hybrid(question), None)
 
     assert fused.by_words == 2, f"'{question}' should find 2 passages by words, found {fused.by_words}"
 
@@ -266,8 +266,8 @@ async def test_hybrid_hits_of_a_smaller_request_are_the_first_hits_of_a_larger_o
     assert picked is not None, "no chunk below the third place sorts after the first; the demo course changed"
     word = _word_only_in(postgres, picked)
 
-    small = await search_store.hybrid("demo", embedder.space, _hybrid(word, k=3))
-    large = await search_store.hybrid("demo", embedder.space, _hybrid(word, k=DEMO_CHUNKS))
+    small = await search_store.hybrid("demo", embedder.space, _hybrid(word, k=3), None)
+    large = await search_store.hybrid("demo", embedder.space, _hybrid(word, k=DEMO_CHUNKS), None)
 
     first, expected = [p.chunk_id for p in small.passages], [p.chunk_id for p in large.passages][:3]
     assert first == expected, f"3 hits should be the first 3 of 12 ({expected}), got {first}"
@@ -293,7 +293,7 @@ async def test_lexical_returns_only_the_requested_courses_passages_holding_a_wor
     first, last = by_meaning[0][0], by_meaning[-1][0]
     question = f"{_word_only_in(postgres, first)} {_word_only_in(postgres, last)} zyxwvut"
 
-    passages = await search_store.lexical("demo", question, DEMO_CHUNKS)
+    passages = await search_store.lexical("demo", question, DEMO_CHUNKS, None)
 
     found = sorted((p.chunk_id, p.score) for p in passages)
     expected = sorted([(first, None), (last, None)])
@@ -316,6 +316,6 @@ async def test_lexical_finds_nothing_for_a_question_of_stop_words_only(
     """
     await _ingest_two_courses(store, embedder, tmp_path)
 
-    passages = await search_store.lexical("demo", "what is it", DEMO_CHUNKS)
+    passages = await search_store.lexical("demo", "what is it", DEMO_CHUNKS, None)
 
     assert passages == [], f"a question of stop words found {[p.chunk_id for p in passages]}"

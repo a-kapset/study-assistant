@@ -23,6 +23,16 @@ class SourceParseError(ValueError):
     """A source file is not a readable PDF; the message names the file and what the PDF engine reported."""
 
 
+class TooManyPagesError(ValueError):
+    """A PDF has more pages than the caller accepts; no page of it was read."""
+
+    def __init__(self, pages: int, limit: int) -> None:
+        """Keep both numbers; the message states them."""
+        super().__init__(f"the file has {pages} pages, the limit is {limit}")
+        self.pages = pages
+        self.limit = limit
+
+
 @dataclass(frozen=True)
 class ParserVersion:
     """Which parser produced a text, down to the PDF engine build that decides line breaks and hyphens."""
@@ -67,13 +77,25 @@ def parse_pdf(path: Path) -> ParsedDocument:
     so page numbers stay aligned with the file. The file is read once, so the hash and the text come from the
     same bytes even if the file is replaced while it is being parsed.
     """
-    data = path.read_bytes()
+    return parse_pdf_bytes(path.read_bytes(), path)
+
+
+def parse_pdf_bytes(data: bytes, path: Path, max_pages: int | None = None) -> ParsedDocument:
+    """Extract the text layer of every page of a PDF given as bytes; ``path`` only names it in the result and in
+    errors, nothing is read from it.
+
+    Bytes that the PDF engine cannot open raise ``SourceParseError`` whatever the file was called, so a file is
+    known to be a PDF only by being read as one. With ``max_pages``, a longer file raises ``TooManyPagesError``
+    before any page is read, so a huge file costs no reading time.
+    """
     with _PDFIUM_LOCK:
         try:
             pdf = pypdfium2.PdfDocument(data)
         except pypdfium2.PdfiumError as exc:
             raise SourceParseError(f"{path} cannot be read as a PDF: {exc}") from exc
         try:
+            if max_pages is not None and len(pdf) > max_pages:
+                raise TooManyPagesError(len(pdf), max_pages)
             pages = tuple(_read_page(pdf, index) for index in range(len(pdf)))
         except pypdfium2.PdfiumError as exc:
             raise SourceParseError(f"{path}: a page cannot be read: {exc}") from exc

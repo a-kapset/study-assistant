@@ -1,10 +1,11 @@
 """Ask: a learner's question about a course, answered by the answer model."""
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated
+from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -28,17 +29,25 @@ class AskRequest(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)]
 
 
-def ask_router(courses: Mapping[str, CourseManifest], answerer: Answerer) -> APIRouter:
-    """Build the router that serves ``POST /v1/ask``."""
+def ask_router(
+    courses: Mapping[str, CourseManifest],
+    answerer: Answerer,
+    learner_or_none: Callable[..., Awaitable[UUID | None]],
+) -> APIRouter:
+    """Build the router that serves ``POST /v1/ask``; ``learner_or_none`` gives the learner of a request that
+    carries a key."""
     log: structlog.typing.FilteringBoundLogger = structlog.get_logger(__name__)
     router = APIRouter()
 
     @router.post(
         "/v1/ask",
         response_model=Answer,
+        # The API description then says the key may be left out: "no key" is one of the accepted ways to call.
+        openapi_extra={"security": [{}]},
         responses={
             # A body that cannot be read as JSON at all, e.g. bytes in another encoding.
             400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
             404: {"model": ErrorEnvelope},
             409: {"model": ErrorEnvelope},
             422: {"model": ErrorEnvelope},
@@ -46,8 +55,14 @@ def ask_router(courses: Mapping[str, CourseManifest], answerer: Answerer) -> API
             503: {"model": ErrorEnvelope},
         },
     )
-    async def ask_course(body: AskRequest, request: Request) -> Answer | JSONResponse:
+    async def ask_course(
+        body: AskRequest, request: Request, learner_id: Annotated[UUID | None, Depends(learner_or_none)]
+    ) -> Answer | JSONResponse:
         """Return the answer to the question about the course, with the passages it cites.
+
+        Without a learner's key the answer is written from the course material; with one, from that learner's
+        uploads in the course too, and each citation says which of the two it comes from. A key no learner has
+        is a 401 and nothing is called.
 
         A course this app does not serve is a 404 and nothing is called. A search that cannot run answers as
         ``/v1/search`` does: 409 for a course not fully embedded, 502 for an embedding or rerank server that answers
@@ -60,7 +75,7 @@ def ask_router(courses: Mapping[str, CourseManifest], answerer: Answerer) -> API
         if course is None:
             raise HTTPException(status_code=404, detail=f"No course '{body.course_id}' is served by this app")
         try:
-            answer = await answerer.answer(course, body.question)
+            answer = await answerer.answer(course, body.question, learner_id)
         except CourseNotSearchableError as exc:
             return _failed(request, body.course_id, 409, "course_not_searchable", str(exc))
         except EmbeddingServiceRequestError as exc:

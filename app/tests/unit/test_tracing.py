@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -18,13 +19,24 @@ from study_assistant.answer.service import GENERATE_SPAN, Answerer
 from study_assistant.composition import build_app
 from study_assistant.courses.registry import load_course
 from study_assistant.embed.remote import EmbeddingServiceUnavailableError
+from study_assistant.ingest.chunker import ChunkSize
 from study_assistant.llm.providers import LlmError, LlmUnavailableError, build_chat_model
 from study_assistant.retrieval.repository import Coverage
 from study_assistant.retrieval.service import RERANK_SPAN, CourseNotSearchableError, CourseSearch
 from study_assistant.settings import AskSettings, SearchSettings, Settings
 from study_assistant.tracing import TRACER_NAME, stage_span
+from study_assistant.uploads.service import UPLOAD_SPAN, Uploads
 
-from .conftest import FakeChatModel, FakeDatabase, FakeEmbedder, FakeReranker, FakeSearchStore, scored_passages
+from ..pdf_files import pdf_bytes
+from .conftest import (
+    FakeChatModel,
+    FakeDatabase,
+    FakeEmbedder,
+    FakeReranker,
+    FakeSearchStore,
+    FakeUploadStore,
+    scored_passages,
+)
 
 # The repository's own course folder: app/tests/unit/<this file> -> repository root.
 REPO_COURSES = Path(__file__).resolve().parents[3] / "courses"
@@ -270,3 +282,30 @@ async def test_the_search_span_names_the_status_and_the_reason_of_a_degraded_sea
     attributes = dict(span.attributes or {})
     seen = (attributes.get("search.status"), attributes.get("search.degraded_reason"), span.status.status_code)
     assert seen == expected, f"the search span should carry {expected}, carries {seen}"
+
+
+@pytest.mark.covers("US-023", "AC-13")
+@pytest.mark.anyio
+async def test_the_upload_span_holds_counts_and_ids_but_no_file_name_and_no_text(
+    fake_embedder: FakeEmbedder, traces: Traces
+) -> None:
+    """Uploads a one-page file whose text and file name both hold a word that occurs nowhere else.
+
+    Expects the upload span to count the bytes, the page and the passages, and no attribute of any span to hold
+    that word. Catches a file name or a piece of the document written into the trace, which is kept and read
+    outside the learner's request.
+    """
+    data = pdf_bytes([f"My private note about {CANARY}."])
+    tracer = traces.provider.get_tracer(TRACER_NAME)
+    uploads = Uploads(
+        FakeUploadStore(), fake_embedder, ChunkSize(size=1000, overlap=100), tracer, max_bytes=100_000, max_pages=5
+    )
+
+    await uploads.add(load_course(REPO_COURSES, "demo"), uuid4(), f"{CANARY}.pdf", data)
+
+    span = traces.named(UPLOAD_SPAN)
+    attributes = dict(span.attributes or {})
+    counted = (attributes.get("upload.bytes"), attributes.get("upload.pages"), attributes.get("upload.chunks"))
+    assert counted == (len(data), 1, 1), f"the upload span counts (bytes, pages, passages) as {counted}"
+    written = [str(value) for one in traces.spans() for value in (one.attributes or {}).values()]
+    assert not any(CANARY in value for value in written), f"a span holds the file's name or text: {written}"

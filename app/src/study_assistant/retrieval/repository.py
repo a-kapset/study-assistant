@@ -1,7 +1,13 @@
-"""Reading a course's passages and vectors for a search, from PostgreSQL."""
+"""Reading a course's passages and vectors for a search, from PostgreSQL.
+
+A course holds its own material and the documents its learners uploaded. Every statement that returns
+passages keeps the course material and the uploads of the one learner the search is for, inside the
+statement itself and before any ranking, so another learner's passage is never a candidate at all.
+"""
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
+from uuid import UUID
 
 from psycopg import sql
 
@@ -17,6 +23,10 @@ class Coverage:
     vectors: int
 
 
+# Where a passage comes from: the course's own material, or a document the asking learner uploaded.
+type PassageOrigin = Literal["course", "upload"]
+
+
 @dataclass(frozen=True)
 class Passage:
     """A stored chunk with its cosine similarity to the question; None when it was found by words only."""
@@ -28,6 +38,7 @@ class Passage:
     page_end: int
     text: str
     score: float | None
+    origin: PassageOrigin
 
 
 @dataclass(frozen=True)
@@ -65,43 +76,63 @@ class SearchStore(Protocol):
 
     The search service depends on this protocol; unit tests pass a fake that holds passages in memory, so the
     rules of a search are tested without a database.
+
+    Every method that returns passages takes the learner the search is for: with a learner, that learner's
+    uploads are searched together with the course material; with None, the course material only.
     """
 
     async def coverage(self, course_id: str, space: EmbeddingSpace) -> Coverage:
-        """Count the course's chunks and those of them that have a vector in ``space``."""
+        """Count the chunks of the course material and those of them that have a vector in ``space``."""
         ...
 
-    async def nearest(self, course_id: str, space: EmbeddingSpace, vector: list[float], k: int) -> list[Passage]:
+    async def nearest(
+        self, course_id: str, space: EmbeddingSpace, vector: list[float], k: int, learner_id: UUID | None
+    ) -> list[Passage]:
         """Return up to ``k`` passages of the course, closest to ``vector`` first, whatever their score."""
         ...
 
-    async def hybrid(self, course_id: str, space: EmbeddingSpace, query: HybridQuery) -> Fused:
+    async def hybrid(self, course_id: str, space: EmbeddingSpace, query: HybridQuery, learner_id: UUID | None) -> Fused:
         """Return the passages of the course that reach the lowest score, ranked by meaning and by words together."""
         ...
 
-    async def lexical(self, course_id: str, text: str, k: int) -> list[Passage]:
+    async def lexical(self, course_id: str, text: str, k: int, learner_id: UUID | None) -> list[Passage]:
         """Return up to ``k`` passages of the course that hold any word of ``text``, best match first, without a
         score: the search used when the question cannot be turned into a vector."""
         ...
 
 
-# Every chunk of the course, joined with its vector if it has one, so one statement gives both counts.
-_COVERAGE = """
-SELECT count(*), count(v.chunk_id)
-FROM chunks c LEFT JOIN {table} v ON v.chunk_id = c.chunk_id
-WHERE c.course_id = %s
-"""
+# A chunk's document, which says whose the chunk is.
+_DOCUMENT_OF_CHUNK = "JOIN documents d ON d.course_id = c.course_id AND d.source_file = c.source_file"
+
+# Whose passages a search may return: the course material (no owner) and the uploads of the learner the search
+# is for. Without a learner the parameter is NULL, the comparison is never true, and only the course material
+# is left. The condition stands in every statement below that returns passages.
+_VISIBLE = "(d.learner_id IS NULL OR d.learner_id = %(learner)s::uuid)"
+
+# Every chunk of the course material, joined with its vector if it has one, so one statement gives both counts.
+# Uploads are left out: a learner's file must not decide whether the course can be searched by everyone.
+_COVERAGE = (
+    "SELECT count(*), count(v.chunk_id) FROM chunks c "
+    + _DOCUMENT_OF_CHUNK
+    + " LEFT JOIN {table} v ON v.chunk_id = c.chunk_id WHERE c.course_id = %s AND d.learner_id IS NULL"
+)
 
 # "<=>" is pgvector's cosine distance, which the vector index is built for; similarity is 1 minus the distance.
 # The vector table holds the course id itself, so the course filter is applied where the vectors are read.
-_NEAREST = """
+_NEAREST = (
+    """
 SELECT c.chunk_id, c.section_id, c.source_file, c.page_start, c.page_end, c.text,
-       1 - (v.embedding <=> %(vector)s::vector) AS score
+       1 - (v.embedding <=> %(vector)s::vector) AS score, d.learner_id IS NOT NULL
 FROM {table} v JOIN chunks c ON c.chunk_id = v.chunk_id
-WHERE v.course_id = %(course)s
+"""
+    + _DOCUMENT_OF_CHUNK
+    + " WHERE v.course_id = %(course)s AND "
+    + _VISIBLE
+    + """
 ORDER BY v.embedding <=> %(vector)s::vector
 LIMIT %(k)s
 """
+)
 
 # The question's stems joined by OR, for the ranking by words of both statements below. plainto_tsquery joins them
 # by AND, and a chunk rarely holds every word of a question, so the ranking by words would be empty for most
@@ -115,8 +146,9 @@ words AS (
 
 # The hybrid search in one statement, after the hybrid search example of pgvector-python:
 # - words: see above.
-# - passing: the course's passages that reach the lowest score; both rankings are made from them only, so every
-#   hit reaches the lowest score and a question no passage reaches stays empty.
+# - passing: the passages the search may return that reach the lowest score; both rankings are made from them
+#   only, so every hit reaches the lowest score, a question no passage reaches stays empty, and a passage of
+#   another learner is in neither ranking.
 # - by_meaning / by_words: each ranking's first places; row_number with the chunk id as the second key gives every
 #   passage its own place, so equal scores cannot swap places between two runs.
 # - the fused score adds 1 / (constant + place) over the rankings a passage is in; equal fused scores are ordered
@@ -126,9 +158,15 @@ _HYBRID = (
     + _WORDS
     + """,
 passing AS (
-    SELECT v.chunk_id, 1 - (v.embedding <=> %(vector)s::vector) AS score
-    FROM {table} v
+    SELECT v.chunk_id, 1 - (v.embedding <=> %(vector)s::vector) AS score, d.learner_id IS NOT NULL AS uploaded
+    FROM {table} v JOIN chunks c ON c.chunk_id = v.chunk_id
+    """
+    + _DOCUMENT_OF_CHUNK
+    + """
     WHERE v.course_id = %(course)s AND 1 - (v.embedding <=> %(vector)s::vector) >= %(min_score)s
+      AND """
+    + _VISIBLE
+    + """
 ),
 by_meaning AS (
     SELECT chunk_id, row_number() OVER (ORDER BY score DESC, chunk_id) AS place
@@ -145,7 +183,7 @@ fused AS (
            coalesce(1.0 / (%(rrf_constant)s + m.place), 0) + coalesce(1.0 / (%(rrf_constant)s + w.place), 0) AS fused
     FROM by_meaning m FULL JOIN by_words w USING (chunk_id)
 )
-SELECT c.chunk_id, c.section_id, c.source_file, c.page_start, c.page_end, c.text, p.score,
+SELECT c.chunk_id, c.section_id, c.source_file, c.page_start, c.page_end, c.text, p.score, p.uploaded,
        (SELECT count(*) FROM by_meaning), (SELECT count(*) FROM by_words)
 FROM fused f JOIN passing p USING (chunk_id) JOIN chunks c USING (chunk_id)
 ORDER BY f.fused DESC, f.chunk_id
@@ -161,9 +199,13 @@ _LEXICAL = (
     "WITH"
     + _WORDS
     + """
-SELECT c.chunk_id, c.section_id, c.source_file, c.page_start, c.page_end, c.text, NULL
-FROM chunks c CROSS JOIN words w
-WHERE c.course_id = %(course)s AND c.text_search @@ w.query
+SELECT c.chunk_id, c.section_id, c.source_file, c.page_start, c.page_end, c.text, NULL, d.learner_id IS NOT NULL
+FROM chunks c """
+    + _DOCUMENT_OF_CHUNK
+    + """ CROSS JOIN words w
+WHERE c.course_id = %(course)s AND c.text_search @@ w.query AND """
+    + _VISIBLE
+    + """
 ORDER BY ts_rank_cd(c.text_search, w.query) DESC, c.chunk_id
 LIMIT %(k)s
 """
@@ -178,27 +220,31 @@ class PostgresSearchStore:
         self._database = database
 
     async def coverage(self, course_id: str, space: EmbeddingSpace) -> Coverage:
-        """Count the course's chunks and those of them that have a vector in ``space``."""
+        """Count the chunks of the course material and those of them that have a vector in ``space``."""
         async with self._database.connection() as conn:
             cur = await conn.execute(_in_space(_COVERAGE, space), (course_id,))
             row = await cur.fetchone()
         assert row is not None  # an aggregate without GROUP BY always returns one row
         return Coverage(chunks=row[0], vectors=row[1])
 
-    async def nearest(self, course_id: str, space: EmbeddingSpace, vector: list[float], k: int) -> list[Passage]:
+    async def nearest(
+        self, course_id: str, space: EmbeddingSpace, vector: list[float], k: int, learner_id: UUID | None
+    ) -> list[Passage]:
         """Return up to ``k`` passages of the course, closest to ``vector`` first, whatever their score."""
+        params = {"vector": vector, "course": course_id, "k": k, "learner": learner_id}
         async with self._database.connection() as conn:
-            cur = await conn.execute(_in_space(_NEAREST, space), {"vector": vector, "course": course_id, "k": k})
+            cur = await conn.execute(_in_space(_NEAREST, space), params)
             rows = await cur.fetchall()
         return [_passage(row) for row in rows]
 
-    async def hybrid(self, course_id: str, space: EmbeddingSpace, query: HybridQuery) -> Fused:
+    async def hybrid(self, course_id: str, space: EmbeddingSpace, query: HybridQuery, learner_id: UUID | None) -> Fused:
         """Return the passages of the course that reach the lowest score, ranked by meaning and by words together.
 
         When no passage reaches the lowest score, both rankings are empty and so are their counts.
         """
         params = {
             "course": course_id,
+            "learner": learner_id,
             "vector": query.vector,
             "text": query.text,
             "min_score": query.min_score,
@@ -211,20 +257,22 @@ class PostgresSearchStore:
             rows = await cur.fetchall()
         if not rows:
             return Fused(passages=[], by_meaning=0, by_words=0)
-        return Fused(passages=[_passage(row[:7]) for row in rows], by_meaning=rows[0][7], by_words=rows[0][8])
+        return Fused(passages=[_passage(row[:8]) for row in rows], by_meaning=rows[0][8], by_words=rows[0][9])
 
-    async def lexical(self, course_id: str, text: str, k: int) -> list[Passage]:
+    async def lexical(self, course_id: str, text: str, k: int, learner_id: UUID | None) -> list[Passage]:
         """Return up to ``k`` passages of the course that hold any word of ``text``, best match first, without a
         score. A question of stop words only matches nothing."""
+        params = {"course": course_id, "text": text, "k": k, "learner": learner_id}
         async with self._database.connection() as conn:
-            cur = await conn.execute(_LEXICAL, {"course": course_id, "text": text, "k": k})
+            cur = await conn.execute(_LEXICAL, params)
             rows = await cur.fetchall()
         return [_passage(row) for row in rows]
 
 
 def _passage(row: tuple[Any, ...]) -> Passage:
-    """Turn a row of chunk id, section id, file, first and last page, text and score (or NULL) into a passage."""
-    chunk_id, section_id, source_file, page_start, page_end, text, score = row
+    """Turn a row of chunk id, section id, file, first and last page, text, score (or NULL) and whether the chunk
+    is of an upload into a passage."""
+    chunk_id, section_id, source_file, page_start, page_end, text, score, uploaded = row
     return Passage(
         chunk_id=chunk_id,
         section_id=section_id,
@@ -233,6 +281,7 @@ def _passage(row: tuple[Any, ...]) -> Passage:
         page_end=page_end,
         text=text,
         score=None if score is None else float(score),
+        origin="upload" if uploaded else "course",
     )
 
 

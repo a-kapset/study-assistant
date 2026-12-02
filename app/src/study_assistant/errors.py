@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import compile_path
 
 
 class ErrorDetail(BaseModel):
@@ -55,6 +56,18 @@ def code_for(status_code: int) -> str:
     return phrase.lower().replace(" ", "_").replace("-", "_")
 
 
+def allowed_methods(request: Request) -> list[str]:
+    """Return, sorted, every HTTP method the app's API description lists for the request's path; empty when the
+    description has no such path (the documentation pages, for example)."""
+    methods: set[str] = set()
+    for template, operations in request.app.openapi()["paths"].items():
+        # The same matching the router does: "{name}" in a template stands for one path segment.
+        pattern, _format, _convertors = compile_path(template)
+        if pattern.match(request.url.path):
+            methods.update(method.upper() for method in operations)
+    return sorted(methods)
+
+
 def install_error_handlers(app: FastAPI) -> None:
     """Make HTTP errors and invalid requests answer in the common envelope instead of FastAPI's default bodies.
 
@@ -63,9 +76,18 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def handle_http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        """Answer an HTTP error, including an unknown path or a wrong method, with its status and headers."""
+        """Answer an HTTP error, including an unknown path or a wrong method, with its status and headers.
+
+        A wrong method is answered with every method the path supports: the framework names only those of the
+        first route of the path, so a path served by two routes (read and delete) would list one of them.
+        """
         error = ErrorBody(code=code_for(exc.status_code), message=str(exc.detail))
-        return error_response(exc.status_code, error, request.state.request_id, exc.headers)
+        headers = exc.headers
+        if exc.status_code == HTTPStatus.METHOD_NOT_ALLOWED:
+            methods = allowed_methods(request)
+            if methods:
+                headers = {**(exc.headers or {}), "Allow": ", ".join(methods)}
+        return error_response(exc.status_code, error, request.state.request_id, headers)
 
     @app.exception_handler(RequestValidationError)
     async def handle_invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:

@@ -77,6 +77,9 @@ app/
 │   ├── explain/            # explanations of wrongly answered practice questions
 │   │   ├── prompts.py      # the instructions, the escaped question block (stem, options, key, selection) and the search query
 │   │   └── service.py      # searches the course for the question, declines without a model call, structured reply, the passages shown
+│   ├── uploads/            # a learner's own files in a course
+│   │   ├── service.py      # a PDF to chunks owned by one learner: limits, pages without text, refusals with their codes
+│   │   └── repository.py   # uploads as owned rows of the documents table; every read and delete names the learner
 │   ├── learners/           # who sessions, answers and progress belong to
 │   │   ├── service.py      # registers a learner with a random key shown once; finds the learner of a key by the key's SHA-256
 │   │   └── repository.py   # the learners table
@@ -91,7 +94,8 @@ app/
 │       ├── courses.py
 │       ├── search.py       # POST /v1/search
 │       ├── ask.py          # POST /v1/ask
-│       ├── auth.py         # the learner behind a request, from its "Authorization: Bearer" key
+│       ├── auth.py         # the learner behind a request, from its "Authorization: Bearer" key; required or optional
+│       ├── uploads.py      # a learner's uploads: add, list, read, delete
 │       ├── exams.py        # practice sessions and progress, for the learner whose key the request carries
 │       ├── admin.py        # endpoints behind the admin key: course ingestion (corpus and question bank), registering a learner
 │       └── config.py
@@ -103,6 +107,7 @@ app/
     │                       # the running embedding server against reference vectors (pytest -m embedding_server);
     │                       # the running rerank server through the app's client (pytest -m rerank_server);
     │                       # data/embedder_reference.json: the reference vectors
+    ├── pdf_files.py        # PDFs made in memory for tests: pages with a given text layer, or without one
     └── unit/               # in-process tests: the API through FastAPI's TestClient, parsing on the demo course PDF,
                             # the embedding client on a fake HTTP server
 ```
@@ -503,7 +508,8 @@ to `curl.exe`. Its `Invoke-RestMethod` also shows non-ASCII course text garbled,
 
 ```json
 {"answer": "...", "abstain_reason": null,
- "citations": [{"chunk_id": "...", "section_id": "1.2", "source_file": "rules.pdf", "page_start": 3, "page_end": 4}],
+ "citations": [{"chunk_id": "...", "section_id": "1.2", "source_file": "rules.pdf", "page_start": 3, "page_end": 4,
+                "origin": "course"}],
  "invalid_citations": 0}
 ```
 
@@ -539,6 +545,48 @@ call to the provider.
 curl.exe -X POST -H "Content-Type: application/json" --data-binary "@ask.json" http://127.0.0.1:8000/v1/ask
 ```
 
+## Uploads
+
+A learner can add their own PDF files to a course. The passages of an upload are used only by that learner's
+searches and questions: nobody else's request, and no request without a key, ever gets them.
+
+```powershell
+# $learner is the registered learner of "Practice exams"; its api_key is the bearer key.
+curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@notes.pdf;type=application/pdf" `
+    http://127.0.0.1:8000/v1/courses/demo/uploads
+```
+
+```json
+{"upload_id": "0b6c...", "course_id": "demo", "file_name": "notes.pdf", "status": "ready",
+ "page_count": 3, "pages_without_text": [], "chunks": 4}
+```
+
+- The file is read page by page like a course source, cleaned and cut into chunks, and each chunk gets a vector;
+  all of it is stored in one transaction, so a file that is refused or fails half-way leaves nothing behind.
+- A file is a PDF when the PDF engine can read it, whatever its name or declared type says. The file name is
+  kept only as a label: the stored document is named after the upload's id.
+- A page that gives no text is listed in `pages_without_text` and the status is then `partial`. The app cannot
+  tell an empty page from one whose text it could not read, so both are listed. Scanned pages are not read yet.
+- The same bytes sent again by the same learner into the same course answer `200` with the upload stored
+  before and add nothing; a new file answers `201`.
+- Refusals, each with its own code and nothing stored: `413 upload_too_large` (over `APP_UPLOADS__MAX_BYTES`,
+  20 MB by default), `422 not_a_pdf`, `422 too_many_pages` (over `APP_UPLOADS__MAX_PAGES`, 50 by default),
+  `422 no_text_found` (no page gave text), `409 course_not_ingested`. A failing embedding server answers as
+  for ingestion: `503 embedding_unavailable` or `502 embedding_failed`.
+- `GET /v1/uploads` lists the learner's uploads, `GET` and `DELETE /v1/uploads/{upload_id}` read and delete
+  one. With another learner's key an upload's id answers `404`, exactly like an id that does not exist.
+  Deleting an upload removes its passages and vectors; deleting a learner removes that learner's uploads.
+- `POST /v1/search` and `POST /v1/ask` take the learner's key as an optional `Authorization: Bearer` header.
+  Without it they use the course material only; with it also that learner's uploads in the course, and every
+  hit and citation carries `origin`: `course` or `upload`. A key that belongs to no learner is a `401`, never
+  treated as no key. Explanations of practice questions always use the course material only.
+- Ingesting a course again never touches uploads, and a course's counts (`GET /v1/courses/{course_id}`) never
+  include them.
+- An upload gets its vectors in the embedding space configured when it is uploaded. After a change of the
+  embedding model it is not found until it is uploaded again; the course itself stays searchable.
+- The trace of an upload has one `upload` span with the byte, page and chunk counts and the upload's id; the
+  file's name and text are never written to a span or a log line.
+
 ## API
 
 | Method | Path | Purpose |
@@ -548,8 +596,8 @@ curl.exe -X POST -H "Content-Type: application/json" --data-binary "@ask.json" h
 | `GET` | `/ready` | Readiness: 200 `{"status": "ok", "checks": {"db": "ok", "embedder": "ok"}}` when the database and the embedding server answer (with reranking on, also `"reranker"`); 200 with `"status": "degraded"` and the server `"unavailable"` when only a model server is down, since searches then still answer on a weaker path; 503 in the error envelope naming each failed check when the database is down |
 | `GET` | `/v1/courses` | The enabled courses in the configured order: `id`, `title`, `description`, `language` |
 | `GET` | `/v1/courses/{course_id}` | One course, its stored `corpus` counts (documents, sections, learning objectives, chunks), the configured `embedding_space` and the number of the course's `vectors` in it (0 after a change of model until the next ingestion); 404 for a course not served |
-| `POST` | `/v1/search` | The passages of a course closest to a question: `status` (`ok` / `empty` / `degraded`) and `degraded_reason`, `hits` with score and rank, the `strategy`, `reranked`, `k`, `min_score` and `embedding_space` used; 404 for a course not served, 409 for a course not fully embedded, 502 when the embedding or rerank server answers with an error (see "Search") |
-| `POST` | `/v1/ask` | An answer to a question about a course: `answer`, `abstain_reason`, `citations` (passage, section, file, pages), `invalid_citations`; grounded on the course's passages or not by `APP_ASK__MODE`; 404 for a course not served, 409 / 502 when the search cannot run, 502 / 503 when the model provider fails (see "Ask") |
+| `POST` | `/v1/search` | The passages of a course closest to a question: `status` (`ok` / `empty` / `degraded`) and `degraded_reason`, `hits` with score, rank and `origin` (`course` / `upload`), with a learner's key also from that learner's uploads (401 for a key of no learner), the `strategy`, `reranked`, `k`, `min_score` and `embedding_space` used; 404 for a course not served, 409 for a course not fully embedded, 502 when the embedding or rerank server answers with an error (see "Search") |
+| `POST` | `/v1/ask` | An answer to a question about a course: `answer`, `abstain_reason`, `citations` (passage, section, file, pages, `origin`), `invalid_citations`; with a learner's key also from that learner's uploads (401 for a key of no learner); grounded on the course's passages or not by `APP_ASK__MODE`; 404 for a course not served, 409 / 502 when the search cannot run, 502 / 503 when the model provider fails (see "Ask") |
 | `POST` | `/v1/admin/courses/{course_id}/ingest` | Ingest a course (needs the `X-Admin-Key` header, otherwise 401): per-file outcome, removed files, stored counts, embedding space and vector count, and `question_bank_items`, the questions its bank now offers; 422 `question_bank_invalid` for a bank file that cannot be used, with nothing written |
 | `POST` | `/v1/admin/learners` | Register a learner (needs the `X-Admin-Key` header): `learner_id` and the `api_key` its requests carry, shown only here |
 | `DELETE` | `/v1/admin/learners/{learner_id}` | Remove a learner with every session and answer it has (needs the `X-Admin-Key` header): 204; its key opens nothing afterwards; 404 for a learner that does not exist |
@@ -558,6 +606,10 @@ curl.exe -X POST -H "Content-Type: application/json" --data-binary "@ask.json" h
 | `POST` | `/v1/exams/sessions/{session_id}/answers` | Answer one question: `correct` and `keys`; the same answer again changes nothing; 409 `already_answered`, 422 `unknown_option`, 404 `item_not_in_session` / `session_not_found` |
 | `POST` | `/v1/exams/sessions/{session_id}/explanations` | Explain a wrongly answered question from the course's passages: `explanation`, `abstain_reason`, `passages` (each with `cited`), `invalid_citations`; 409 `answered_correctly` / `not_answered`, 404 `item_not_in_session` / `session_not_found`; search and model failures as `/v1/ask` |
 | `GET` | `/v1/exams/sessions/{session_id}/result` | Answered and correct counts, the course's pass mark and, once all is answered, `passed`; 404 `session_not_found` |
+| `POST` | `/v1/courses/{course_id}/uploads` | Add a PDF as the learner's own material in the course (multipart field `file`, `Authorization: Bearer <key>`): 201 with `upload_id`, `status` (`ready` / `partial`), `page_count`, `pages_without_text`, `chunks`; 200 for the same bytes again; 413 / 422 / 409 with a code for a refused file (see "Uploads") |
+| `GET` | `/v1/uploads` | The learner's uploads in every course, oldest first |
+| `GET` | `/v1/uploads/{upload_id}` | One upload of the learner; 404 for an unknown id and for another learner's upload alike |
+| `DELETE` | `/v1/uploads/{upload_id}` | Delete one upload of the learner with its passages: 204; 404 as above |
 | `GET` | `/v1/progress?course_id=...` | The learner's answers per learning objective over all sessions (see "Practice exams"); 404 for a course not served |
 
 

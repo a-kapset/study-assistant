@@ -7,6 +7,8 @@ strategy's order. A server that answers with an error is not such a case: the er
 broken request or reply is a fault to fix, not an outage to wait out.
 """
 
+from uuid import UUID
+
 import structlog
 from opentelemetry.trace import Span, Tracer
 
@@ -71,8 +73,13 @@ class CourseSearch:
         self._reranker = reranker
         self._log: structlog.typing.FilteringBoundLogger = structlog.get_logger(__name__)
 
-    async def search(self, course_id: str, query: str, k: int, min_score: float) -> SearchResult:
+    async def search(
+        self, course_id: str, query: str, k: int, min_score: float, learner_id: UUID | None = None
+    ) -> SearchResult:
         """Return up to ``k`` passages of the course scoring at least ``min_score``, best first.
+
+        With ``learner_id`` the uploads of that learner are searched together with the course material; without
+        it, the course material only. No other learner's upload is ever searched.
 
         The course is checked before the question is embedded: a course that is not fully in the embedder's
         space raises ``CourseNotSearchableError``, so a result always covers the whole course. The result is
@@ -86,7 +93,7 @@ class CourseSearch:
         with stage_span(self._tracer, "search") as span:
             span.set_attribute("search.strategy", self._strategy)
             span.set_attribute("search.rerank", self._reranker is not None)
-            result = await self._search(course_id, query, k, min_score, span)
+            result = await self._search(course_id, query, k, min_score, learner_id, span)
             span.set_attribute("search.status", result.status)
             if result.degraded_reason is not None:
                 span.set_attribute("search.degraded_reason", result.degraded_reason)
@@ -94,7 +101,9 @@ class CourseSearch:
             span.set_attribute("search.hit_ids", [hit.chunk_id for hit in result.hits])
             return result
 
-    async def _search(self, course_id: str, query: str, k: int, min_score: float, span: Span) -> SearchResult:
+    async def _search(
+        self, course_id: str, query: str, k: int, min_score: float, learner_id: UUID | None, span: Span
+    ) -> SearchResult:
         """Run the search that ``search`` describes; ``span`` gets the counts of a hybrid search and the candidates
         given to the reranker."""
         space = self._embedder.space
@@ -106,7 +115,7 @@ class CourseSearch:
         except EmbeddingServiceUnavailableError:
             # Ranked by words only. The reranker is left out too: this path is measured as one thing, and an answer
             # is not written from it anyway.
-            passages = await self._store.lexical(course_id, query, k)
+            passages = await self._store.lexical(course_id, query, k, learner_id)
             return self._result(course_id, k, min_score, passages, reranked=False, reason="embedder_unavailable")
         # The reranker chooses the hits from the whole window, so the strategy gives it that many passages.
         found = self._window if self._reranker is not None else k
@@ -114,13 +123,13 @@ class CourseSearch:
             hybrid = HybridQuery(
                 vector=vector, text=query, min_score=min_score, k=found, window=self._window, rrf_constant=RRF_CONSTANT
             )
-            fused = await self._store.hybrid(course_id, space, hybrid)
+            fused = await self._store.hybrid(course_id, space, hybrid, learner_id)
             span.set_attribute("search.hybrid.by_meaning", fused.by_meaning)
             span.set_attribute("search.hybrid.by_words", fused.by_words)
             passages = fused.passages
         else:
             # The passages come closest first, so keeping those that reach the score keeps the order.
-            nearest = await self._store.nearest(course_id, space, vector, found)
+            nearest = await self._store.nearest(course_id, space, vector, found, learner_id)
             passages = [p for p in nearest if p.score is not None and p.score >= min_score]
         if self._reranker is None:
             return self._result(course_id, k, min_score, passages, reranked=False, reason=None)
@@ -180,4 +189,5 @@ def _hit(passage: Passage, rank: int) -> SearchHit:
         text=passage.text,
         score=passage.score,
         rank=rank,
+        origin=passage.origin,
     )

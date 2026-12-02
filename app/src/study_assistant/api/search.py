@@ -1,10 +1,11 @@
 """Search: the passages of a course that best answer a question."""
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated
+from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -32,26 +33,40 @@ class SearchRequest(BaseModel):
     min_score: float | None = Field(default=None, ge=-1, le=1)
 
 
-def search_router(courses: Mapping[str, CourseManifest], search: CourseSearch, settings: SearchSettings) -> APIRouter:
-    """Build the router that serves ``POST /v1/search``."""
+def search_router(
+    courses: Mapping[str, CourseManifest],
+    search: CourseSearch,
+    settings: SearchSettings,
+    learner_or_none: Callable[..., Awaitable[UUID | None]],
+) -> APIRouter:
+    """Build the router that serves ``POST /v1/search``; ``learner_or_none`` gives the learner of a request that
+    carries a key."""
     log: structlog.typing.FilteringBoundLogger = structlog.get_logger(__name__)
     router = APIRouter()
 
     @router.post(
         "/v1/search",
         response_model=SearchResult,
+        # The API description then says the key may be left out: "no key" is one of the accepted ways to call.
+        openapi_extra={"security": [{}]},
         responses={
             # A body that cannot be read as JSON at all, e.g. bytes in another encoding.
             400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
             404: {"model": ErrorEnvelope},
             409: {"model": ErrorEnvelope},
             422: {"model": ErrorEnvelope},
             502: {"model": ErrorEnvelope},
         },
     )
-    async def search_course(body: SearchRequest, request: Request) -> SearchResult | JSONResponse:
+    async def search_course(
+        body: SearchRequest, request: Request, learner_id: Annotated[UUID | None, Depends(learner_or_none)]
+    ) -> SearchResult | JSONResponse:
         """Return the course's best passages for the question, "empty" when none is close enough, or "degraded" when
         the embedding or rerank server could not be reached and the search ran without it.
+
+        Without a learner's key the course material is searched; with one, that learner's uploads in the course
+        too, and each hit says which of the two it comes from. A key no learner has is a 401.
 
         A course this app does not serve is a 404, a course that is not fully embedded in the configured space a
         409, and an embedding or rerank server that answers with an error a 502.
@@ -66,7 +81,7 @@ def search_router(courses: Mapping[str, CourseManifest], search: CourseSearch, s
         k = body.k if body.k is not None else settings.default_k
         min_score = body.min_score if body.min_score is not None else settings.min_score
         try:
-            result = await search.search(body.course_id, body.query, k, min_score)
+            result = await search.search(body.course_id, body.query, k, min_score, learner_id)
         except CourseNotSearchableError as exc:
             return _failed(request, body.course_id, 409, "course_not_searchable", str(exc))
         except EmbeddingServiceRequestError as exc:

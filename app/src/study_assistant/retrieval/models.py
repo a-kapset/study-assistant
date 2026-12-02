@@ -22,6 +22,10 @@ type DegradedReason = Literal["embedder_unavailable", "reranker_unavailable"]
 # How passages are ranked: "vector" by meaning only; "hybrid" by meaning and by the question's words together.
 type SearchStrategy = Literal["vector", "hybrid"]
 
+# Where a passage comes from: "course" is the course's own material, "upload" a document the asking learner
+# uploaded. A reader of an answer can so tell what the course says from what their own notes say.
+type PassageOrigin = Literal["course", "upload"]
+
 
 class SearchHit(BaseModel):
     """One passage of the course, how close it is to the question, and where it comes from."""
@@ -40,6 +44,7 @@ class SearchHit(BaseModel):
     score: float | None
     # Position in the result, starting at 1 for the best passage.
     rank: int
+    origin: PassageOrigin
 
 
 class SearchResult(BaseModel):

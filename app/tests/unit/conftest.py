@@ -33,6 +33,7 @@ from study_assistant.settings import (
     RerankSettings,
     Settings,
 )
+from study_assistant.uploads.service import PreparedUpload, Upload, upload_status
 
 ADMIN_KEY = "unit-test-admin-key"
 # A valid embedding model choice; unit tests never download or load it.
@@ -145,7 +146,14 @@ class FakeReranker:
 # The coverage of a course whose 12 chunks all have a vector in the configured space.
 EMBEDDED = Coverage(chunks=12, vectors=12)
 PASSAGE = Passage(
-    chunk_id="c1", section_id="1", source_file="rules.pdf", page_start=1, page_end=1, text="Roll two dice.", score=0.9
+    chunk_id="c1",
+    section_id="1",
+    source_file="rules.pdf",
+    page_start=1,
+    page_end=1,
+    text="Roll two dice.",
+    score=0.9,
+    origin="course",
 )
 
 
@@ -163,25 +171,32 @@ class FakeSearchStore:
         self.course_coverage = coverage
         self.asked_k: list[int] = []
         self.hybrid_queries: list[HybridQuery] = []
+        # The learner each search was for, in call order; None for a search of the course material only.
+        self.asked_learners: list[UUID | None] = []
 
     async def coverage(self, course_id: str, space: EmbeddingSpace) -> Coverage:
         """Return the coverage set for this test, whatever the course."""
         return self.course_coverage
 
-    async def nearest(self, course_id: str, space: EmbeddingSpace, vector: list[float], k: int) -> list[Passage]:
-        """Record ``k`` and return the first ``k`` passages."""
+    async def nearest(
+        self, course_id: str, space: EmbeddingSpace, vector: list[float], k: int, learner_id: UUID | None
+    ) -> list[Passage]:
+        """Record ``k`` and the learner, and return the first ``k`` passages."""
         self.asked_k.append(k)
+        self.asked_learners.append(learner_id)
         return self.passages[:k]
 
-    async def hybrid(self, course_id: str, space: EmbeddingSpace, query: HybridQuery) -> Fused:
+    async def hybrid(self, course_id: str, space: EmbeddingSpace, query: HybridQuery, learner_id: UUID | None) -> Fused:
         """Record the query and return, as the real store does, the first ``query.k`` passages that reach the lowest
         score, counting every passing passage as found by meaning and by words."""
         self.hybrid_queries.append(query)
+        self.asked_learners.append(learner_id)
         passing = [p for p in self.passages if p.score is not None and p.score >= query.min_score]
         return Fused(passages=passing[: query.k], by_meaning=len(passing), by_words=len(passing))
 
-    async def lexical(self, course_id: str, text: str, k: int) -> list[Passage]:
+    async def lexical(self, course_id: str, text: str, k: int, learner_id: UUID | None) -> list[Passage]:
         """Return the first ``k`` passages found by words, as the real store does: best match first, no score."""
+        self.asked_learners.append(learner_id)
         return self.by_words[:k]
 
 
@@ -409,6 +424,67 @@ class FakeLearnerStore:
         return bool(hashes)
 
 
+class FakeUploadStore:
+    """Keeps uploads in memory with the rules the database enforces: an upload is found only for its own learner,
+    and the same bytes from one learner in one course are stored once."""
+
+    def __init__(self) -> None:
+        """Start without uploads."""
+        # Each stored upload with its learner, the hash of its bytes and what the service prepared.
+        self.stored: list[tuple[UUID, str, Upload, PreparedUpload]] = []
+
+    async def find_same(self, course_id: str, learner_id: UUID, sha256: str) -> Upload | None:
+        """Return the learner's upload of these bytes in the course, if any."""
+        for owner, digest, upload, _prepared in self.stored:
+            if (owner, digest, upload.course_id) == (learner_id, sha256, course_id):
+                return upload
+        return None
+
+    async def add(
+        self,
+        course_id: str,
+        learner_id: UUID,
+        file_name: str,
+        prepared: PreparedUpload,
+        vectors: Sequence[list[float]],
+        space: EmbeddingSpace,
+    ) -> Upload | None:
+        """Store the upload unless the learner already has these bytes in the course; one vector per chunk is
+        required, as the real store requires."""
+        if await self.find_same(course_id, learner_id, prepared.sha256) is not None:
+            return None
+        assert len(vectors) == len(prepared.chunks), "the service gave the store a wrong number of vectors"
+        upload = Upload(
+            upload_id=prepared.upload_id,
+            course_id=course_id,
+            file_name=file_name,
+            status=upload_status(prepared.pages_without_text),
+            page_count=prepared.page_count,
+            pages_without_text=list(prepared.pages_without_text),
+            chunks=len(prepared.chunks),
+        )
+        self.stored.append((learner_id, prepared.sha256, upload, prepared))
+        return upload
+
+    async def list(self, learner_id: UUID) -> list[Upload]:
+        """Return the learner's uploads in the order they were stored."""
+        return [upload for owner, _digest, upload, _prepared in self.stored if owner == learner_id]
+
+    async def get(self, learner_id: UUID, upload_id: UUID) -> Upload | None:
+        """Return the learner's upload with this id, if the learner has it."""
+        for upload in await self.list(learner_id):
+            if upload.upload_id == upload_id:
+                return upload
+        return None
+
+    async def remove(self, learner_id: UUID, upload_id: UUID) -> bool:
+        """Forget the learner's upload and tell whether the learner had it."""
+        kept = [row for row in self.stored if (row[0], row[2].upload_id) != (learner_id, upload_id)]
+        removed = len(kept) < len(self.stored)
+        self.stored = kept
+        return removed
+
+
 class FakeExamStore:
     """Keeps banks, sessions and answers in memory with the rules the database tables enforce: a question missing
     from a new bank is retired and stays readable, a session is found only for its own learner, and a question of
@@ -544,3 +620,9 @@ def fake_exam_store() -> FakeExamStore:
 def fake_learner_store() -> FakeLearnerStore:
     """A fresh store without learners for one test."""
     return FakeLearnerStore()
+
+
+@pytest.fixture
+def fake_upload_store() -> FakeUploadStore:
+    """A fresh store without uploads for one test."""
+    return FakeUploadStore()
