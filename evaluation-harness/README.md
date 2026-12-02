@@ -20,6 +20,7 @@ Which metamorphic relations are checked, what they change and what they found: [
   proxy image does not carry it); `scipy-stubs` for its types
 - [openevals](https://github.com/langchain-ai/openevals) and
   [langchain-anthropic](https://pypi.org/project/langchain-anthropic/) for the judge model (also in `eval`)
+- [fpdf2](https://py-pdf.github.io/fpdf2/) for the PDF files the upload checks send (also in `eval`)
 - [Poetry 2](https://python-poetry.org/) for dependencies and the virtual environment
 - Development: [pytest](https://docs.pytest.org/) with [pytest-asyncio](https://pytest-asyncio.readthedocs.io/),
   [Hypothesis](https://hypothesis.readthedocs.io/) (draws the inputs of the relation tests on search),
@@ -71,11 +72,14 @@ evaluation-harness/
 │   │                       #   response and the proxy's ledger
 │   ├── testdata/           # test data written into the app's stores: created and removed in one place
 │   │   ├── __init__.py     # the name prefix every piece of test data carries
-│   │   ├── cleanup.py      # removes all test data from every store and lists what is left (no kind of data yet)
+│   │   ├── cleanup.py      # removes all test data from every store and lists what is left
+│   │   ├── uploads.py      # files uploaded by the harness's learners: a text PDF made here, found by its file
+│   │   │                   #   name, removed by removing its learner through the app
 │   │   └── __main__.py     # the clean / check command
 │   ├── exam_client.py      # a plain client of the practice exam endpoints; registers and removes its learners
 │   ├── traces.py           # reads the whole trace of a request from the stack's trace store (Jaeger) by its id
-│   ├── transport.py        # SutTransport: async HTTP client that never raises on HTTP or network errors
+│   ├── transport.py        # SutTransport: async HTTP client that never raises on HTTP or network errors; JSON bodies
+│                           #   and multipart file uploads
 │   └── observation.py      # Observation: one request/response record, or the transport error instead
 └── tests/
     ├── unit/               # offline: HTTP is simulated, no app needed
@@ -116,11 +120,16 @@ app's role is meant only for writing test data and deleting it again; no check u
 
 ## Test data
 
-Every state the current checks need is reached through the app itself (its configuration, its API, its input
-files), so the harness writes nothing into the app's stores today. When a check needs data the app cannot be
-brought to, for example recorded model answers, that data is created through `evalharness.testdata`, not by
-single test files, and every name it writes starts with `evalharness_`. Removal deletes everything with that
-prefix, so no course or file in `courses/` may use it (a unit test checks this).
+Almost every state the checks need is reached through the app itself (its configuration, its API, its input
+files). Data the harness puts into the app's stores is created through `evalharness.testdata`, not by single
+test files, and every name it writes starts with `evalharness_`. Removal covers everything with that prefix,
+so no course or file in `courses/` may use it (a unit test checks this).
+
+One kind of such data exists: files uploaded by learners the harness registers (`testdata/uploads.py`). They
+go in through the app's upload endpoint with the learner's key, under the file name `evalharness_notes.pdf`,
+and go out through the app as well: removing the learner removes its uploads. The cleanup finds leftover
+uploads by their file name in the database (read-only) and removes their learners with the admin key; it
+writes nothing to the database itself.
 
 Run the api tests against one stack at a time. Two runs at once on the same stack would ingest the same demo
 course at the same time; for parallel runs, start a separate stack for each run
@@ -522,6 +531,18 @@ generated requests, valid and deliberately invalid, each answer checked against 
 body shapes, and never a server error. It leaves out `POST /v1/ask` (calls the answer model), the ingestion
 endpoint (rewrites a stored corpus) and `POST /v1/admin/learners` (leaves a learner behind), and fails at once
 if one of them is generated anyway. It takes about 20 seconds.
+
+`tests/api/test_uploads.py` checks that a learner's upload reaches nobody else. One learner uploads a PDF with
+a made-up fact that no course holds, into the invented `lumen_moths` course. The owner's usual search must
+return the upload first. Then the same question is sent by another learner, without a key, and by the owner
+in another course, with the lowest possible score, so the hits are everything the caller may get: none may
+come from the upload. A question about the fact from another learner or without a key must be declined for
+lack of passages, with no citation; this happens before the model is called, so the tests cost nothing. The
+traces of the upload and of both learners' searches, read from the trace store, may hold neither the
+upload's text nor its file name, including the spans the database and HTTP libraries write. Another
+learner's key gets 404 for reading and deleting the upload; after the owner's delete no search returns it
+and the database holds no row of it. A last test checks that the cleanup command finds and removes a test
+upload. The stack must serve `lumen_moths` and `brimlake_ferry`. About 10 seconds.
 
 `tests/api/test_explanations.py` answers two questions of the invented `lumen_moths` course wrongly (the first of
 its bank with one correct option and the first with several, with a wrong answer fixed by the bank) and asks for

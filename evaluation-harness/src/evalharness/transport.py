@@ -56,12 +56,15 @@ class SutTransport:
         path: str,
         *,
         json: JsonValue | None = None,
+        files: Mapping[str, tuple[str, bytes, str]] | None = None,
         headers: Mapping[str, str] | None = None,
         request_id_suffix: str = "",
         timeout_s: float | None = None,
     ) -> Observation:
         """Send one request and record what happened; never raises for an outcome of the exchange.
 
+        ``files`` sends a multipart form instead of a JSON body: each field name with its file name, bytes and
+        content type, the way a browser uploads a file; the bytes are not logged.
         ``request_id_suffix`` is appended to the new request id; a repeated answer run marks its repetition there.
         ``timeout_s`` replaces the usual wait for this request only: an ask may take the app much longer than a search.
         """
@@ -70,6 +73,7 @@ class SutTransport:
             method,
             path,
             json=json,
+            files=dict(files) if files is not None else None,
             headers={**(headers or {}), REQUEST_ID_HEADER: request_id},
             timeout=timeout_s if timeout_s is not None else httpx2.USE_CLIENT_DEFAULT,
         )

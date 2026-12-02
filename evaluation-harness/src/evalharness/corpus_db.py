@@ -9,6 +9,7 @@ import hashlib
 from typing import Self
 
 import psycopg
+from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from pydantic import SecretStr
 
@@ -108,6 +109,38 @@ class CorpusReader:
             item_id: (tuple((option["id"], option["text"]) for option in options), tuple(keys))
             for item_id, options, keys in rows
         }
+
+    def uploads_named(self, prefix: str) -> list[tuple[str, str, str]]:
+        """List the learners' uploads whose file name starts with ``prefix``: course, upload id and learner id."""
+        rows = self._conn.execute(
+            "SELECT course_id, upload_id::text, learner_id::text FROM documents"
+            " WHERE learner_id IS NOT NULL AND starts_with(file_name, %s) ORDER BY course_id, upload_id",
+            (prefix,),
+        ).fetchall()
+        return [(course_id, upload_id, learner_id) for course_id, upload_id, learner_id in rows]
+
+    def upload_rows(self, upload_id: str) -> dict[str, int]:
+        """Count what is stored for one upload: its document row, its chunks and its vectors in every space."""
+        file = f"uploads/{upload_id}"
+        counts = {
+            "documents": self._count("SELECT count(*) FROM documents WHERE upload_id = %s::uuid", upload_id),
+            "chunks": self._count("SELECT count(*) FROM chunks WHERE source_file = %s", file),
+            "vectors": 0,
+        }
+        for (space_id,) in self._conn.execute("SELECT space_id FROM embedding_spaces").fetchall():
+            statement = sql.SQL(
+                "SELECT count(*) FROM {table} v JOIN chunks c ON c.chunk_id = v.chunk_id WHERE c.source_file = %s"
+            ).format(table=sql.Identifier(f"vectors_{space_id}"))
+            counts["vectors"] += self._count(statement, file)
+        return counts
+
+    def _count(self, statement: str | sql.Composed, value: str) -> int:
+        """Run a count statement with one parameter and return its number."""
+        row = self._conn.execute(statement, (value,)).fetchone()
+        if row is None:
+            raise RuntimeError("a count query returned no row")
+        count: int = row[0]
+        return count
 
     def documents(self, course_id: str) -> dict[str, str]:
         """Map each stored document of a course to the SHA-256 of the file it was made from."""
