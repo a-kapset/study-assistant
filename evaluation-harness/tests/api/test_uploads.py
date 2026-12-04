@@ -1,6 +1,7 @@
 """API tests of learners' uploads on the running stack: a file one learner uploads is used by that learner's
 requests and reaches nobody else through any channel a request has: search hits, answers with their citations,
-and request traces.
+and request traces. A scanned file is read by the app's real OCR tool, a page it cannot read is named, and an OCR
+tool that is missing is an error that stores nothing.
 
 The upload holds a made-up fact that no course of the stack has, so a question about it can only be answered from
 the upload. Learners are registered through the app's admin endpoint and removed after each test; their uploads
@@ -82,9 +83,10 @@ async def uploaded(sut: SutTransport, two_learners: tuple[Learner, Learner]) -> 
     yield Uploaded(owner=owner, stranger=stranger, upload_id=upload_id, chunk_ids=chunk_ids, exchange=exchange)
 
 
-async def _upload(sut: SutTransport, learner: Learner) -> Observation:
-    """Send the notes as a PDF into the course with the learner's key."""
-    files = {"file": (uploads.FILE_NAME, uploads.text_pdf([NOTES]), uploads.PDF_CONTENT_TYPE)}
+async def _upload(sut: SutTransport, learner: Learner, data: bytes | None = None) -> Observation:
+    """Send ``data`` (by default the notes as a PDF with a text layer) into the course with the learner's key."""
+    pdf = uploads.text_pdf([NOTES]) if data is None else data
+    files = {"file": (uploads.FILE_NAME, pdf, uploads.PDF_CONTENT_TYPE)}
     return await sut.request("POST", f"/v1/courses/{COURSE}/uploads", files=files, headers=learner.headers)
 
 
@@ -303,3 +305,90 @@ async def test_the_cleanup_removes_a_test_upload_with_its_learner(
     assert removed == 1, f"the cleanup reports {removed} removed uploads, one was stored"
     left = uploads.leftovers(settings, stack)
     assert left == [], f"the cleanup left test uploads: {left}"
+
+
+def _reply(exchange: Observation) -> dict[str, JsonValue]:
+    """Return the body of an upload's reply as a mapping."""
+    return cast(dict[str, JsonValue], exchange.body_json)
+
+
+@pytest.mark.covers("US-023", "AC-10")
+async def test_a_scanned_page_is_read_with_ocr_and_found_by_its_owners_search(
+    sut: SutTransport, two_learners: tuple[Learner, Learner]
+) -> None:
+    """A learner uploads the notes as a scan: a page that is only a picture, without any text layer. Expects the
+    reply to name page 1 as read by OCR, and the owner's usual search for the question to return a passage of the
+    upload from that page first.
+
+    A pass says that the app's image really holds a working OCR tool, that the app sends a page without text to it,
+    and that the text it reads is embedded and found like typed text. A failure before the search says OCR did not
+    run or read nothing (look at the reply and the app's log); a failure at the search says the OCR text is too
+    poor to be found or was not stored.
+
+    Worth having because the app's own tests replace the OCR tool by a fake: only here does a real scan go through
+    the real OCRmyPDF and Tesseract, and the precondition on the reply makes sure the search did not find the
+    passage some other way.
+    """
+    owner, _stranger = two_learners
+
+    exchange = await _upload(sut, owner, uploads.scan_pdf([NOTES]))
+
+    assert exchange.status_code == 201, f"the scan's upload answered {exchange.status_code}: {exchange.body_text[:300]}"
+    assert _reply(exchange)["ocr_pages"] == [1], f"page 1 was not read by OCR: {exchange.body_text[:300]}"
+    hits = _hits(await _search(sut, owner, COURSE))
+    first = (hits[0]["origin"], hits[0]["page_start"]) if hits else None
+    assert first == ("upload", 1), f"the owner's first hit is {first}, expected the scan's page 1: {hits[:1]}"
+
+
+@pytest.mark.covers("US-023", "AC-11")
+async def test_a_scanned_page_ocr_cannot_read_is_named_and_the_upload_is_partial(
+    sut: SutTransport, two_learners: tuple[Learner, Learner]
+) -> None:
+    """A learner uploads a scan of two pages: the notes, then a blank page. Expects 201 with the status "partial",
+    page 1 read by OCR and page 2 named as a page without text.
+
+    A pass says the app checks every page it sent to OCR and tells the learner which one gave nothing. A failure
+    with page 2 missing from the list says a page OCR returned empty was counted as read; with page 2 among the
+    OCR pages, that an empty OCR result was taken for text.
+
+    Worth having because the OCR tool itself reports a page it could not read only in its log and returns it empty;
+    on the real tool only the app's own check can name it.
+    """
+    owner, _stranger = two_learners
+
+    exchange = await _upload(sut, owner, uploads.scan_pdf([NOTES, ""]))
+
+    reply = _reply(exchange)
+    found = (exchange.status_code, reply.get("status"), reply.get("ocr_pages"), reply.get("pages_without_text"))
+    assert found == (201, "partial", [1], [2]), (
+        f"(status code, status, OCR pages, pages without text) were {found}: {exchange.body_text[:300]}"
+    )
+
+
+@pytest.mark.covers("US-023", "AC-12")
+async def test_an_upload_of_a_scan_without_the_ocr_program_is_an_error_that_stores_nothing(
+    sut: SutTransport, two_learners: tuple[Learner, Learner], ocr_program_missing: None
+) -> None:
+    """Takes the OCR program out of the running app's container, as an image built without it would be, and lets
+    a learner upload a scan. Expects readiness to name OCR as unavailable, the upload to answer 503 with the code
+    "ocr_unavailable", and the learner to have no upload afterwards.
+
+    A pass says that a missing OCR tool is seen by readiness and turns into a typed error with nothing stored. A
+    failure at readiness says the image could lose OCR without any probe noticing; at the upload, that the failure
+    was answered as "no text found", stored as an empty upload, or not typed.
+
+    Worth having because the app's own tests play the missing tool with a fake; only here does the real OCRmyPDF
+    meet a missing Tesseract, which is how a broken image shows itself.
+    """
+    owner, _stranger = two_learners
+    ready = await sut.request("GET", "/ready")
+    checks = cast(dict[str, JsonValue], _reply(ready).get("checks", {}))
+    assert checks.get("ocr") == "unavailable", f"readiness does not see the missing OCR program: {ready.body_text}"
+
+    exchange = await _upload(sut, owner, uploads.scan_pdf([NOTES]))
+
+    error = cast(dict[str, JsonValue], _reply(exchange).get("error", {}))
+    found = (exchange.status_code, error.get("code"))
+    assert found == (503, "ocr_unavailable"), f"the upload answered {found}: {exchange.body_text[:300]}"
+    listed = await sut.request("GET", "/v1/uploads", headers=owner.headers)
+    assert _reply(listed).get("uploads") == [], f"the failed upload left an upload: {listed.body_text[:300]}"

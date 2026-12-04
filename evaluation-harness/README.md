@@ -20,7 +20,8 @@ Which metamorphic relations are checked, what they change and what they found: [
   proxy image does not carry it); `scipy-stubs` for its types
 - [openevals](https://github.com/langchain-ai/openevals) and
   [langchain-anthropic](https://pypi.org/project/langchain-anthropic/) for the judge model (also in `eval`)
-- [fpdf2](https://py-pdf.github.io/fpdf2/) for the PDF files the upload checks send (also in `eval`)
+- [fpdf2](https://py-pdf.github.io/fpdf2/) and [Pillow](https://python-pillow.org/) for the PDF files the upload
+  checks send: typed text, and scans drawn as pictures without a text layer (also in `eval`)
 - [Poetry 2](https://python-poetry.org/) for dependencies and the virtual environment
 - Development: [pytest](https://docs.pytest.org/) with [pytest-asyncio](https://pytest-asyncio.readthedocs.io/),
   [Hypothesis](https://hypothesis.readthedocs.io/) (draws the inputs of the relation tests on search),
@@ -73,7 +74,7 @@ evaluation-harness/
 │   ├── testdata/           # test data written into the app's stores: created and removed in one place
 │   │   ├── __init__.py     # the name prefix every piece of test data carries
 │   │   ├── cleanup.py      # removes all test data from every store and lists what is left
-│   │   ├── uploads.py      # files uploaded by the harness's learners: a text PDF made here, found by its file
+│   │   ├── uploads.py      # files uploaded by the harness's learners: a text PDF or a scan made here, found by its file
 │   │   │                   #   name, removed by removing its learner through the app
 │   │   └── __main__.py     # the clean / check command
 │   ├── exam_client.py      # a plain client of the practice exam endpoints; registers and removes its learners
@@ -542,7 +543,12 @@ traces of the upload and of both learners' searches, read from the trace store, 
 upload's text nor its file name, including the spans the database and HTTP libraries write. Another
 learner's key gets 404 for reading and deleting the upload; after the owner's delete no search returns it
 and the database holds no row of it. A last test checks that the cleanup command finds and removes a test
-upload. The stack must serve `lumen_moths` and `brimlake_ferry`. About 10 seconds.
+upload. Three more tests send a scan, pages drawn as pictures without any text layer, read by the app's real
+OCR tool: the notes must come back with page 1 read by OCR and be the owner's first hit; a scan with a blank second
+page must be `partial` and name page 2; and with the OCR program taken out of the running app's container
+(`docker compose exec` renames it, and puts it back after the test), readiness must report `ocr` unavailable and
+the upload must answer `503 ocr_unavailable` and leave no upload. The stack must serve `lumen_moths` and
+`brimlake_ferry`. About 15 seconds.
 
 `tests/api/test_explanations.py` answers two questions of the invented `lumen_moths` course wrongly (the first of
 its bank with one correct option and the first with several, with a wrong answer fixed by the bank) and asks for

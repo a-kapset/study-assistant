@@ -20,8 +20,11 @@ _API_DIR = Path(__file__).parent
 _PROXY_URL = "http://llm-proxy:8100/v1"
 # Longest wait for a whole trace: the app sends its spans in batches every few seconds.
 _TRACE_WAIT_S = 15.0
-# The service of the embedding server in the stack's compose file.
+# The services of the embedding server and of the app in the stack's compose file.
 _EMBEDDER_SERVICE = "embedder"
+_APP_SERVICE = "app"
+# The OCR program inside the app's image; an upload of a scanned page cannot be read without it.
+_OCR_PROGRAM = "tesseract"
 # Longest wait for one request while the embedding server is stopped: the app first tries the server several times
 # (about 13 s on a developer machine) and only then answers on its weaker path.
 _OUTAGE_REQUEST_TIMEOUT_S = 60.0
@@ -91,30 +94,52 @@ def embedder_stopped() -> Iterator[None]:
     is an error of this fixture, so the tests and runs after it never work on a half-broken stack unnoticed.
     """
     settings = HarnessSettings()
-    _compose(settings, "stop")
+    _compose(settings, "stop", _EMBEDDER_SERVICE)
     try:
         yield
     finally:
-        _compose(settings, "start")
-        _wait_until_ready(settings)
+        _compose(settings, "start", _EMBEDDER_SERVICE)
+        _wait_until_ready(settings, "the embedding server was started again")
 
 
-def _compose(settings: HarnessSettings, verb: str) -> None:
-    """Run ``docker compose <verb>`` on the embedding server of the stack; a failed command is an error with
-    Docker's own message."""
+@pytest.fixture
+def ocr_program_missing(settings: HarnessSettings) -> Iterator[None]:
+    """Take the OCR program out of the running app's container for one test, then put it back and wait until the
+    app reports that everything answers.
+
+    The program file is renamed inside the container, so the app meets exactly what an image built without it
+    would give: the program is not found. A program that cannot be put back is an error of this fixture, so the
+    tests after it never run on an app that silently lost OCR.
+    """
+    path = _compose(settings, "exec", "-T", _APP_SERVICE, "sh", "-c", f"command -v {_OCR_PROGRAM}").strip()
+    if not path:
+        raise RuntimeError(f"the app's container has no {_OCR_PROGRAM} to take away")
+    _compose(settings, "exec", "-T", "-u", "root", _APP_SERVICE, "mv", path, f"{path}.hidden")
+    try:
+        yield
+    finally:
+        _compose(settings, "exec", "-T", "-u", "root", _APP_SERVICE, "mv", f"{path}.hidden", path)
+        _wait_until_ready(settings, f"{_OCR_PROGRAM} was put back")
+
+
+def _compose(settings: HarnessSettings, *arguments: str) -> str:
+    """Run ``docker compose <arguments>`` in the folder of the stack's .env file and return what it printed; a
+    failed command is an error with Docker's own message."""
     env_file = settings.stack_env_file.resolve()
     result = subprocess.run(
-        ["docker", "compose", "--env-file", str(env_file), verb, _EMBEDDER_SERVICE],
+        ["docker", "compose", "--env-file", str(env_file), *arguments],
         cwd=env_file.parent,
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
-        raise RuntimeError(f"docker compose {verb} {_EMBEDDER_SERVICE} failed: {result.stderr.strip()}")
+        raise RuntimeError(f"docker compose {' '.join(arguments)} failed: {result.stderr.strip()}")
+    return result.stdout
 
 
-def _wait_until_ready(settings: HarnessSettings) -> None:
-    """Ask the app's readiness until it says "ok"; raise when it does not within the recovery wait."""
+def _wait_until_ready(settings: HarnessSettings, after: str) -> None:
+    """Ask the app's readiness until it says "ok"; raise, saying what was done before (``after``), when it does not
+    within the recovery wait."""
     deadline = time.monotonic() + _RECOVERY_WAIT_S
     seen = "no answer"
     while time.monotonic() < deadline:
@@ -126,9 +151,7 @@ def _wait_until_ready(settings: HarnessSettings) -> None:
         except httpx2.HTTPError as error:
             seen = type(error).__name__
         time.sleep(1.0)
-    raise RuntimeError(
-        f"the embedding server was started again, but the app is not ready after {_RECOVERY_WAIT_S:.0f} s: {seen}"
-    )
+    raise RuntimeError(f"{after}, but the app is not ready after {_RECOVERY_WAIT_S:.0f} s: {seen}")
 
 
 @pytest.fixture

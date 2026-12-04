@@ -10,6 +10,7 @@ from collections.abc import Sequence
 
 import httpx2
 from fpdf import FPDF
+from PIL import Image, ImageDraw, ImageFont
 
 from evalharness.corpus_db import CorpusReader
 from evalharness.exam_client import ADMIN_KEY_HEADER, LEARNERS_PATH
@@ -19,6 +20,11 @@ from evalharness.testdata import PREFIX, name
 # The file name of every test upload; the prefix is what the cleanup finds it by.
 FILE_NAME = name("notes.pdf")
 PDF_CONTENT_TYPE = "application/pdf"
+# A scanned page as a picture: an A4 page at 200 dots per inch, with letters about 13 points high, as an office
+# scanner makes it. Clean black on white, so OCR reads it well; how OCR copes with poor scans is not tested here.
+_SCAN_SIZE_PX = (1654, 2339)
+_SCAN_FONT_PX = 36
+_SCAN_LEFT_PX, _SCAN_TOP_PX, _SCAN_LINE_PX = 150, 150, 60
 
 
 def text_pdf(pages: Sequence[str]) -> bytes:
@@ -30,6 +36,21 @@ def text_pdf(pages: Sequence[str]) -> bytes:
         pdf.add_page()
         if text:
             pdf.multi_cell(0, 6, text)
+    return bytes(pdf.output())
+
+
+def scan_pdf(pages: Sequence[str]) -> bytes:
+    """Return a PDF with one page per string, each page only a picture of its lines and without any text layer, as
+    a scanned document is; an empty string gives a blank page, which OCR can read nothing on."""
+    font = ImageFont.load_default(size=_SCAN_FONT_PX)
+    pdf = FPDF(format="A4")
+    for text in pages:
+        image = Image.new("L", _SCAN_SIZE_PX, color=255)
+        draw = ImageDraw.Draw(image)
+        for number, line in enumerate(text.split("\n") if text else []):
+            draw.text((_SCAN_LEFT_PX, _SCAN_TOP_PX + number * _SCAN_LINE_PX), line, fill=0, font=font)
+        pdf.add_page()
+        pdf.image(image, x=0, y=0, w=pdf.w, h=pdf.h)
     return bytes(pdf.output())
 
 
