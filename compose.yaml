@@ -171,6 +171,8 @@ services:
       # The limits of one file a learner uploads.
       APP_UPLOADS__MAX_BYTES: ${APP_UPLOADS__MAX_BYTES:?set APP_UPLOADS__MAX_BYTES in .env, see .env.example}
       APP_UPLOADS__MAX_PAGES: ${APP_UPLOADS__MAX_PAGES:?set APP_UPLOADS__MAX_PAGES in .env, see .env.example}
+      APP_UPLOADS__OCR_LANGUAGES: ${APP_UPLOADS__OCR_LANGUAGES:?set APP_UPLOADS__OCR_LANGUAGES in .env, see .env.example}
+      APP_UPLOADS__OCR_PAGE_TIMEOUT_S: ${APP_UPLOADS__OCR_PAGE_TIMEOUT_S:?set APP_UPLOADS__OCR_PAGE_TIMEOUT_S in .env, see .env.example}
       # The embedding model; the vectors' space is named after it.
       APP_EMBEDDING__MODEL: ${APP_EMBEDDING__MODEL}
       APP_EMBEDDING__REVISION: ${APP_EMBEDDING__REVISION}

@@ -24,6 +24,12 @@ ENV APP_GIT_COMMIT=${GIT_COMMIT} \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# Tesseract reads the scanned pages of learners' uploads (English language data only; about 86 MB without the
+# recommended packages). The version it brings is recorded with every upload it reads.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN useradd --system --uid 10001 --no-create-home app
 WORKDIR /app
 COPY --from=build /app /app

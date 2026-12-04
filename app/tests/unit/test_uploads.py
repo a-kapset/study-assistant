@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from opentelemetry.trace import NoOpTracerProvider
 
 from study_assistant.composition import build_app
 from study_assistant.embed.remote import EmbeddingServiceUnavailableError
@@ -24,8 +25,8 @@ from study_assistant.uploads.service import (
     source_file,
 )
 
-from ..pdf_files import pdf_bytes
-from .conftest import FakeLearnerStore, FakeSearchStore, FakeUploadStore, scored_passages
+from ..pdf_files import encrypted_pdf_bytes, pdf_bytes
+from .conftest import FakeLearnerStore, FakePageReader, FakeSearchStore, FakeUploadStore, scored_passages
 
 if TYPE_CHECKING:
     from .conftest import FakeChatModel, FakeDatabase, FakeEmbedder
@@ -36,6 +37,8 @@ SIZE = ChunkSize(size=1000, overlap=100)
 UPLOADS = "/v1/courses/demo/uploads"
 NOTES = pdf_bytes(["My notes: the oldest player starts.", "A second page of notes."])
 PDF = "application/pdf"
+# Spans of the preparation tests go nowhere; the tracing tests read them.
+TRACER = NoOpTracerProvider().get_tracer("tests")
 
 
 class Stack:
@@ -50,8 +53,11 @@ class Stack:
         search: FakeSearchStore,
         model: FakeChatModel,
         limits: UploadSettings | None = None,
+        reader: FakePageReader | None = None,
     ) -> None:
-        """Build the app; ``limits`` replaces the default limits of one file."""
+        """Build the app; ``limits`` replaces the default limits of one file and ``reader`` the OCR tool, which
+        otherwise reads nothing."""
+        self.reader = reader if reader is not None else FakePageReader()
         courses = CoursesSettings(manifest_dir=REPO_COURSES, source_dir=REPO_COURSES, enabled=("demo",))
         update: dict[str, object] = {
             "courses": courses,
@@ -68,6 +74,7 @@ class Stack:
             chat_model=model,
             learner_store=FakeLearnerStore(),
             upload_store=uploads,
+            page_reader=self.reader,
         )
         self.client = TestClient(app)
         self.admin = {"X-Admin-Key": settings.admin.api_key.get_secret_value()}
@@ -109,7 +116,7 @@ def test_a_page_without_text_is_named_and_the_other_pages_keep_their_numbers() -
     """
     data = pdf_bytes(["First page text.", "", "Third page text."])
 
-    prepared = prepare_upload(data, "demo", "en", uuid4(), SIZE, max_pages=10)
+    prepared = prepare_upload(data, "demo", "en", uuid4(), SIZE, 10, FakePageReader(), TRACER)
 
     assert prepared.pages_without_text == (2,), f"pages without text: {prepared.pages_without_text}, expected (2,)"
     assert prepared.page_count == 3, f"{prepared.page_count} pages counted, the file has 3"
@@ -124,7 +131,7 @@ def test_bytes_that_are_not_a_pdf_are_refused_whatever_the_file_is_called() -> N
     Expects the "not a PDF" refusal. Catches a file accepted by its name or declared type.
     """
     with pytest.raises(NotAPdfError):
-        prepare_upload(b"just some notes, not a PDF", "demo", "en", uuid4(), SIZE, max_pages=10)
+        prepare_upload(b"just some notes, not a PDF", "demo", "en", uuid4(), SIZE, 10, FakePageReader(), TRACER)
 
 
 @pytest.mark.covers("US-023", "AC-7")
@@ -134,7 +141,7 @@ def test_a_file_with_more_pages_than_the_limit_is_refused() -> None:
     Expects the "too many pages" refusal naming both numbers. Catches a limit that is read but not applied.
     """
     with pytest.raises(UploadTooManyPagesError) as refused:
-        prepare_upload(pdf_bytes(["One.", "Two.", "Three."]), "demo", "en", uuid4(), SIZE, max_pages=2)
+        prepare_upload(pdf_bytes(["One.", "Two.", "Three."]), "demo", "en", uuid4(), SIZE, 2, FakePageReader(), TRACER)
 
     assert (refused.value.pages, refused.value.limit) == (3, 2), f"refused with {refused.value}"
 
@@ -147,7 +154,59 @@ def test_a_file_where_no_page_gives_text_is_refused() -> None:
     look like a success and never be found by any search.
     """
     with pytest.raises(NoTextFoundError):
-        prepare_upload(pdf_bytes(["", ""]), "demo", "en", uuid4(), SIZE, max_pages=10)
+        prepare_upload(pdf_bytes(["", ""]), "demo", "en", uuid4(), SIZE, 10, FakePageReader(), TRACER)
+
+
+@pytest.mark.covers("US-023", "AC-10")
+def test_only_the_pages_without_a_text_layer_are_read_with_ocr() -> None:
+    """Prepares a file of three pages whose second page has no text layer, with an OCR tool that would read a
+    different text on every page.
+
+    Expects OCR to be asked for page 2 only, page 2 listed as read by OCR with its OCR text in the passages, and
+    pages 1 and 3 kept with their own text layer. Catches every page sent to OCR (slow, and a good text layer
+    replaced by OCR guesses), and OCR text taken for a page that had its own text.
+    """
+    data = pdf_bytes(["Layer text of page one.", "", "Layer text of page three."])
+    reader = FakePageReader(["OCR guess one.", "Scanned text of page two.", "OCR guess three."])
+
+    prepared = prepare_upload(data, "demo", "en", uuid4(), SIZE, 10, reader, TRACER)
+
+    text = " ".join(chunk.text for chunk in prepared.chunks)
+    assert reader.calls == [(2,)], f"OCR was asked for pages {reader.calls}, only page 2 has no text layer"
+    assert prepared.ocr_pages == (2,), f"pages read by OCR: {prepared.ocr_pages}, expected (2,)"
+    assert "Scanned text of page two." in text, f"the OCR text of page 2 is not in the passages: {text!r}"
+    assert "OCR guess" not in text, f"OCR text replaced a page that had a text layer: {text!r}"
+
+
+@pytest.mark.covers("US-023", "AC-11")
+def test_a_page_ocr_cannot_read_is_named_as_a_page_without_text() -> None:
+    """Prepares a scan of two pages without a text layer, where OCR reads page 1 and gives nothing for page 2, as
+    for a blank page or one that ran past the page time limit.
+
+    Expects page 1 listed as read by OCR, page 2 listed as without text, and the OCR tool named. Catches a page sent
+    to OCR and counted as read although nothing came back, which would hide an unreadable page from the learner.
+    """
+    reader = FakePageReader(["Scanned text of page one.", ""])
+
+    prepared = prepare_upload(pdf_bytes(["", ""]), "demo", "en", uuid4(), SIZE, 10, reader, TRACER)
+
+    found = (prepared.ocr_pages, prepared.pages_without_text, prepared.ocr_engine)
+    assert found == ((1,), (2,), "fake-ocr 1.0"), f"(read by OCR, without text, OCR tool) were {found}"
+
+
+@pytest.mark.covers("US-023", "AC-10")
+def test_a_file_with_a_text_layer_on_every_page_never_goes_through_ocr() -> None:
+    """Prepares a file whose two pages both have a text layer.
+
+    Expects no call to the OCR tool, no page listed as read by OCR and no OCR tool named. Catches OCR run on every
+    file, which makes each upload many times slower, and an OCR tool named for a document it never read.
+    """
+    reader = FakePageReader(["OCR guess one.", "OCR guess two."])
+
+    prepared = prepare_upload(NOTES, "demo", "en", uuid4(), SIZE, 10, reader, TRACER)
+
+    found = (reader.calls, prepared.ocr_pages, prepared.ocr_engine)
+    assert found == ([], (), None), f"(OCR calls, pages read by OCR, OCR tool) were {found} for a text file"
 
 
 @pytest.mark.covers("US-023", "AC-1")
@@ -226,14 +285,16 @@ def test_a_file_over_the_size_limit_is_answered_413_and_is_never_embedded(
         (b"just some notes, not a PDF", "not_a_pdf"),
         (pdf_bytes(["", ""]), "no_text_found"),
         (pdf_bytes(["One."] * 51), "too_many_pages"),
+        (encrypted_pdf_bytes(["My locked notes."]), "encrypted_pdf"),
     ],
-    ids=["not_a_pdf", "no_text_found", "too_many_pages"],
+    ids=["not_a_pdf", "no_text_found", "too_many_pages", "encrypted_pdf"],
 )
 @pytest.mark.covers("US-023", "AC-7", "AC-11")
 def test_a_refused_file_is_answered_422_with_its_own_code_and_stores_nothing(
     stack: Stack, data: bytes, code: str
 ) -> None:
-    """A learner sends a file the app refuses: not a PDF, without any text, or longer than the default 50 pages.
+    """A learner sends a file the app refuses: not a PDF, without any text even after OCR, longer than the default 50
+    pages, or locked with a password.
 
     Expects 422 with the code of that reason and nothing stored. Catches two reasons sharing one code, so a client
     could not tell the learner what to fix, and a refused file that still left rows.
@@ -422,3 +483,81 @@ def test_the_api_description_says_the_learners_key_is_optional_for_search_and_as
     assert any("HTTPBearer" in way for way in operation["security"]), (
         f"{path} does not list the bearer key as accepted: {operation['security']}"
     )
+
+
+@pytest.mark.covers("US-023", "AC-10")
+def test_the_reply_says_which_pages_were_read_by_ocr_and_by_which_tool(
+    settings: Settings,
+    fake_db: FakeDatabase,
+    fake_embedder: FakeEmbedder,
+    fake_upload_store: FakeUploadStore,
+    fake_chat_model: FakeChatModel,
+) -> None:
+    """A learner sends a file whose first page has a text layer and whose second is a scan that OCR reads.
+
+    Expects 201 "ready" with page 2 listed as read by OCR, no page without text, and the OCR tool named. Catches the
+    OCR result lost between the preparation and the reply, so a learner could not tell a passage read from an image.
+    """
+    reader = FakePageReader(["", "Scanned notes on the second page."])
+    stack = Stack(
+        settings, fake_db, fake_embedder, fake_upload_store, FakeSearchStore([]), fake_chat_model, None, reader
+    )
+
+    response = stack.send(stack.learner(), pdf_bytes(["Typed notes on the first page.", ""]))
+
+    body = response.json()
+    found = (response.status_code, body.get("status"), body.get("ocr_pages"), body.get("pages_without_text"))
+    assert found == (201, "ready", [2], []), f"(status code, status, OCR pages, pages without text) were {found}"
+    assert body["ocr_engine"] == "fake-ocr 1.0", f"the reply names the OCR tool as {body['ocr_engine']!r}"
+
+
+@pytest.mark.covers("US-023", "AC-12")
+def test_an_ocr_tool_that_cannot_run_is_a_503_and_stores_nothing(
+    settings: Settings,
+    fake_db: FakeDatabase,
+    fake_embedder: FakeEmbedder,
+    fake_upload_store: FakeUploadStore,
+    fake_chat_model: FakeChatModel,
+) -> None:
+    """A learner sends a scan while the OCR tool fails as a whole, as when Tesseract is missing from the image.
+
+    Expects 503 with the code "ocr_unavailable", no call to the embedder and nothing stored. Catches an OCR failure
+    taken for "no text found" (the learner is told the file is empty, which is false) or stored as an upload with
+    every page listed as without text.
+    """
+    reader = FakePageReader(failing=True)
+    stack = Stack(
+        settings, fake_db, fake_embedder, fake_upload_store, FakeSearchStore([]), fake_chat_model, None, reader
+    )
+
+    response = stack.send(stack.learner(), pdf_bytes(["", ""]))
+
+    assert response.status_code == 503, f"a failed OCR got {response.status_code}: {response.text}"
+    assert response.json()["error"]["code"] == "ocr_unavailable", f"the error is {response.json()['error']}"
+    assert (stack.embedder.calls, stack.uploads.stored) == ([], []), "a file whose OCR failed was embedded or stored"
+
+
+@pytest.mark.covers("US-023", "AC-8")
+def test_the_same_scan_sent_twice_is_read_with_ocr_once(
+    settings: Settings,
+    fake_db: FakeDatabase,
+    fake_embedder: FakeEmbedder,
+    fake_upload_store: FakeUploadStore,
+    fake_chat_model: FakeChatModel,
+) -> None:
+    """A learner sends the same scan twice.
+
+    Expects 201 then 200 for the same upload, and the OCR tool asked only once. Catches the stored copy recognised
+    only after the whole file was read again, which makes every repeated upload of a scan as slow as the first.
+    """
+    reader = FakePageReader(["Scanned notes."])
+    stack = Stack(
+        settings, fake_db, fake_embedder, fake_upload_store, FakeSearchStore([]), fake_chat_model, None, reader
+    )
+    learner, scan = stack.learner(), pdf_bytes([""])
+
+    first, second = stack.send(learner, scan), stack.send(learner, scan)
+
+    codes = (first.status_code, second.status_code)
+    assert codes == (201, 200), f"the two uploads answered {codes}: {second.text}"
+    assert len(reader.calls) == 1, f"OCR was run {len(reader.calls)} times for the same bytes"

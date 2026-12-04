@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 from study_assistant.composition import build_app
 from study_assistant.settings import SearchSettings, Settings
 
+from .conftest import FakePageReader
+
 if TYPE_CHECKING:
     from .conftest import FakeDatabase, FakeEmbedder, FakeReranker
 
@@ -15,11 +17,11 @@ def test_ready_answers_200_with_each_check_when_the_database_and_the_embedder_an
     settings: Settings, fake_db: FakeDatabase, fake_embedder: FakeEmbedder
 ) -> None:
     """Guards the success body: a renamed field or a missing check would break every readiness probe."""
-    with TestClient(build_app(settings, fake_db, embedder=fake_embedder)) as client:
+    with TestClient(build_app(settings, fake_db, embedder=fake_embedder, page_reader=FakePageReader())) as client:
         response = client.get("/ready")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "checks": {"db": "ok", "embedder": "ok"}}
+    assert response.json() == {"status": "ok", "checks": {"db": "ok", "embedder": "ok", "ocr": "ok"}}
 
 
 @pytest.mark.covers("US-001", "AC-2")
@@ -29,7 +31,7 @@ def test_ready_answers_503_in_the_envelope_naming_the_database(
     """Guards the failure path: a 200, another status or an envelope without the failed check would hide the cause."""
     fake_db.up = False
 
-    with TestClient(build_app(settings, fake_db, embedder=fake_embedder)) as client:
+    with TestClient(build_app(settings, fake_db, embedder=fake_embedder, page_reader=FakePageReader())) as client:
         response = client.get("/ready", headers={"X-Request-ID": "ready-1"})
 
     assert response.status_code == 503
@@ -58,11 +60,11 @@ def test_ready_answers_200_degraded_naming_the_embedder_when_only_it_is_down(
     """
     fake_embedder.up = False
 
-    with TestClient(build_app(settings, fake_db, embedder=fake_embedder)) as client:
+    with TestClient(build_app(settings, fake_db, embedder=fake_embedder, page_reader=FakePageReader())) as client:
         response = client.get("/ready")
 
     seen = (response.status_code, response.json())
-    expected = (200, {"status": "degraded", "checks": {"db": "ok", "embedder": "unavailable"}})
+    expected = (200, {"status": "degraded", "checks": {"db": "ok", "embedder": "unavailable", "ocr": "ok"}})
     assert seen == expected, f"expected {expected}, got {seen}"
 
 
@@ -110,8 +112,11 @@ def test_the_database_is_opened_at_startup_and_closed_at_shutdown(settings: Sett
 @pytest.mark.parametrize(
     ("rerank", "body"),
     [
-        (False, {"status": "ok", "checks": {"db": "ok", "embedder": "ok"}}),
-        (True, {"status": "degraded", "checks": {"db": "ok", "embedder": "ok", "reranker": "unavailable"}}),
+        (False, {"status": "ok", "checks": {"db": "ok", "embedder": "ok", "ocr": "ok"}}),
+        (
+            True,
+            {"status": "degraded", "checks": {"db": "ok", "embedder": "ok", "reranker": "unavailable", "ocr": "ok"}},
+        ),
     ],
     ids=["reranking off", "reranking on"],
 )
@@ -133,8 +138,28 @@ def test_ready_checks_the_reranker_only_when_searches_use_it(
     fake_reranker.up = False
     configured = settings.model_copy(update={"search": SearchSettings(rerank=rerank)})
 
-    with TestClient(build_app(configured, fake_db, embedder=fake_embedder, reranker=fake_reranker)) as client:
+    with TestClient(
+        build_app(configured, fake_db, embedder=fake_embedder, reranker=fake_reranker, page_reader=FakePageReader())
+    ) as client:
         response = client.get("/ready")
 
     seen = (response.status_code, response.json())
     assert seen == (200, body), f"expected {(200, body)} with reranking {rerank}, got {seen}"
+
+
+@pytest.mark.covers("US-023", "AC-12")
+def test_ready_answers_200_degraded_naming_ocr_when_the_ocr_tool_is_missing(
+    settings: Settings, fake_db: FakeDatabase, fake_embedder: FakeEmbedder
+) -> None:
+    """Builds the app with an OCR tool that is not installed while the database and the embedder answer.
+
+    Expects 200 "degraded" with the OCR check unavailable and the others ok. Catches an image built without
+    Tesseract that still reports itself fully ready, so uploads of scans fail with nobody warned, and a missing OCR
+    tool that takes the whole app out of service although searches still work.
+    """
+    reader = FakePageReader(available=False)
+    with TestClient(build_app(settings, fake_db, embedder=fake_embedder, page_reader=reader)) as client:
+        response = client.get("/ready")
+
+    expected = (200, {"status": "degraded", "checks": {"db": "ok", "embedder": "ok", "ocr": "unavailable"}})
+    assert (response.status_code, response.json()) == expected, f"/ready answered {response.text}"

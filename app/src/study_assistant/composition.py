@@ -45,6 +45,7 @@ from study_assistant.retrieval.rerank import RemoteReranker, Reranker
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import Settings
 from study_assistant.tracing import TRACER_NAME
+from study_assistant.uploads.ocr import OcrmypdfReader, PageReader
 from study_assistant.uploads.repository import PostgresUploadStore
 from study_assistant.uploads.service import Uploads, UploadStore
 
@@ -63,6 +64,7 @@ def build_app(
     exam_store: ExamStore | None = None,
     learner_store: LearnerStore | None = None,
     upload_store: UploadStore | None = None,
+    page_reader: PageReader | None = None,
 ) -> FastAPI:
     """Build the app from ``settings``: logging first, then the courses, the database, the models and the routes.
 
@@ -71,8 +73,9 @@ def build_app(
     environment or connects anywhere: the database opens when the server starts, the embedding server is first
     called by an ingestion or a readiness check, and the model provider by the first question. Tests pass their own
     ``database``, corpus ``store``, ``embedder``, ``search_store``, ``chat_model``, ``reranker``, ``exam_store``,
-    ``learner_store`` and ``upload_store``; otherwise the app uses PostgreSQL, the embedding server, the model
-    provider and the rerank server as configured in ``settings``.
+    ``learner_store``, ``upload_store`` and the OCR ``page_reader``; otherwise the app uses PostgreSQL, the
+    embedding server, the model provider, the rerank server and OCRmyPDF with Tesseract as configured in
+    ``settings``.
     The reranker is used only when the settings turn reranking on; otherwise none is made and a given one is unused.
 
     Every request is traced into ``tracer_provider``: the request itself, each database query, each call to the
@@ -117,9 +120,12 @@ def build_app(
     explainer = Explainer(chat_model, search, settings.search, tracer)
     learners = Learners(learner_store if learner_store is not None else PostgresLearnerStore(db))
     exams = ExamService(exam_store if exam_store is not None else PostgresExamStore(db))
+    if page_reader is None:
+        page_reader = OcrmypdfReader(settings.uploads.ocr_languages.split("+"), settings.uploads.ocr_page_timeout_s)
     uploads = Uploads(
         upload_store if upload_store is not None else PostgresUploadStore(db),
         embedder,
+        page_reader,
         size,
         tracer,
         max_bytes=settings.uploads.max_bytes,
@@ -157,7 +163,7 @@ def build_app(
         http_capture_headers_server_response=[REQUEST_ID_HEADER],
         exclude_spans=["receive", "send"],
     )
-    app.include_router(health_router(db, embedder, reranker))
+    app.include_router(health_router(db, embedder, reranker, page_reader))
     app.include_router(courses_router(courses, corpus, embedder.space))
     app.include_router(search_router(courses, search, settings.search, learner_or_none))
     app.include_router(ask_router(courses, answerer, learner_or_none))

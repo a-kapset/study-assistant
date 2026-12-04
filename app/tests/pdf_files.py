@@ -4,6 +4,7 @@ import ctypes
 import io
 from collections.abc import Sequence
 
+import pikepdf
 import pypdfium2
 import pypdfium2.raw as pdfium_c
 
@@ -43,3 +44,11 @@ def _draw_line(pdf: pypdfium2.PdfDocument, page: pypdfium2.PdfPage, font: object
     pdfium_c.FPDFText_SetText(text_object, characters)
     pdfium_c.FPDFPageObj_Transform(text_object, 1, 0, 0, 1, _LEFT, height)
     pdfium_c.FPDFPage_InsertObject(page, text_object)
+
+
+def encrypted_pdf_bytes(pages: Sequence[str], password: str = "secret") -> bytes:
+    """Return the PDF of ``pages`` locked with a password that is needed to open it, as a protected file is."""
+    with pikepdf.open(io.BytesIO(pdf_bytes(pages))) as pdf:
+        buffer = io.BytesIO()
+        pdf.save(buffer, encryption=pikepdf.Encryption(user=password, owner=password))
+    return buffer.getvalue()

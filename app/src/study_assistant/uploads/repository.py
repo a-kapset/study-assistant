@@ -30,8 +30,8 @@ _AUTHORITY = "learner"
 _INSERT_DOCUMENT = """
 INSERT INTO documents (course_id, source_file, sha256, chunker_version, rules_sha256, role, authority,
                        parser, parser_version, engine_version, page_count,
-                       learner_id, upload_id, file_name, pages_without_text)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       learner_id, upload_id, file_name, pages_without_text, ocr_pages, ocr_engine)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 _INSERT_CHUNK = """
@@ -45,7 +45,7 @@ _INSERT_VECTOR = "INSERT INTO {table} (chunk_id, course_id, embedding) VALUES (%
 
 # One upload with the number of its chunks. Each statement below adds its own condition, always with the learner.
 _SELECT = """
-SELECT d.upload_id, d.course_id, d.file_name, d.page_count, d.pages_without_text,
+SELECT d.upload_id, d.course_id, d.file_name, d.page_count, d.pages_without_text, d.ocr_pages, d.ocr_engine,
        (SELECT count(*) FROM chunks c WHERE c.course_id = d.course_id AND c.source_file = d.source_file)
 FROM documents d
 """
@@ -87,6 +87,7 @@ class PostgresUploadStore:
         """
         file = source_file(prepared.upload_id)
         pages_without_text = list(prepared.pages_without_text)
+        ocr_pages = list(prepared.ocr_pages)
         chunk_rows = [
             (chunk.id, course_id, file, position, chunk.page_start, chunk.page_end, chunk.language, chunk.text)
             for position, chunk in enumerate(prepared.chunks)
@@ -113,6 +114,8 @@ class PostgresUploadStore:
                         prepared.upload_id,
                         file_name,
                         pages_without_text,
+                        ocr_pages,
+                        prepared.ocr_engine,
                     ),
                 )
                 async with conn.cursor() as cursor:
@@ -135,6 +138,8 @@ class PostgresUploadStore:
             status=upload_status(pages_without_text),
             page_count=prepared.page_count,
             pages_without_text=pages_without_text,
+            ocr_pages=ocr_pages,
+            ocr_engine=prepared.ocr_engine,
             chunks=len(prepared.chunks),
         )
 
@@ -160,8 +165,9 @@ class PostgresUploadStore:
 
 
 def _upload(row: tuple[Any, ...]) -> Upload:
-    """Turn a row of upload id, course, file name, page count, pages without text and chunk count into an upload."""
-    upload_id, course_id, file_name, page_count, pages_without_text, chunks = row
+    """Turn a row of upload id, course, file name, page count, pages without text, pages read by OCR, OCR tool and
+    chunk count into an upload."""
+    upload_id, course_id, file_name, page_count, pages_without_text, ocr_pages, ocr_engine, chunks = row
     return Upload(
         upload_id=upload_id,
         course_id=course_id,
@@ -169,5 +175,7 @@ def _upload(row: tuple[Any, ...]) -> Upload:
         status=upload_status(pages_without_text),
         page_count=page_count,
         pages_without_text=list(pages_without_text),
+        ocr_pages=list(ocr_pages),
+        ocr_engine=ocr_engine,
         chunks=chunks,
     )

@@ -6,7 +6,7 @@ the way the app reaches it: the course by a real ingestion, learners through the
 the upload service with a PDF made for the test, a new embedding space through the migration run.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,6 +25,7 @@ from study_assistant.ingest.service import CourseIngestor
 from study_assistant.learners.repository import PostgresLearnerStore
 from study_assistant.learners.service import Learners
 from study_assistant.retrieval.repository import HybridQuery, Passage, PostgresSearchStore
+from study_assistant.uploads.ocr import OcrmypdfReader
 from study_assistant.uploads.repository import PostgresUploadStore
 from study_assistant.uploads.service import CourseNotIngestedError, Upload, Uploads, prepare_upload
 
@@ -40,6 +41,8 @@ pytestmark = [pytest.mark.database, pytest.mark.anyio]
 # The repository's own course folder: app/tests/integration/<this file> -> repository root.
 REPO_COURSES = Path(__file__).resolve().parents[3] / "courses"
 SIZE = ChunkSize(size=1000, overlap=100)
+# Every page of these tests' files has a text layer, so OCR is never run.
+OCR = OcrmypdfReader(["eng"], page_timeout_s=60)
 DEMO_CHUNKS = 12
 # A word no text of the demo course holds, so a search by words for it can only find the upload.
 MARKER = "quizzleplank"
@@ -99,7 +102,7 @@ async def stores(postgres: MigratedDatabase, embedder: FixedLengthEmbedder, tmp_
 def _uploads(store: PostgresUploadStore, embedder: FixedLengthEmbedder) -> Uploads:
     """The upload service on the real store, with limits no file of these tests reaches."""
     tracer = NoOpTracerProvider().get_tracer("tests")
-    return Uploads(store, embedder, SIZE, tracer, max_bytes=1_000_000, max_pages=10)
+    return Uploads(store, embedder, OCR, SIZE, tracer, max_bytes=1_000_000, max_pages=10)
 
 
 async def _upload(stores: Stores, learner_id: UUID, data: bytes = NOTES) -> Upload:
@@ -247,7 +250,9 @@ async def test_the_same_bytes_stored_by_two_requests_at_once_are_one_upload(
     """
     writes = []
     for _request in range(2):
-        prepared = prepare_upload(NOTES, "demo", stores.course.language, stores.owner, SIZE, max_pages=10)
+        prepared = prepare_upload(
+            NOTES, "demo", stores.course.language, stores.owner, SIZE, 10, OCR, NoOpTracerProvider().get_tracer("t")
+        )
         vectors = await embedder.aembed_documents([chunk.text for chunk in prepared.chunks])
         writes.append(
             await stores.upload_store.add("demo", stores.owner, "notes.pdf", prepared, vectors, embedder.space)
@@ -351,3 +356,37 @@ async def test_an_upload_into_a_course_never_ingested_is_refused_and_stores_noth
     with postgres.owner_connection() as conn:
         left = conn.execute("SELECT count(*) FROM documents WHERE learner_id IS NOT NULL").fetchone()
     assert left == (0,), f"{left} documents were stored for a course that has no row"
+
+
+class OneScannedPage:
+    """OCR that reads the same sentence on every page it is asked for; the upload store never sees the tool."""
+
+    engine = "test-ocr 1.0"
+
+    def available(self) -> bool:
+        """Say the tool is installed."""
+        return True
+
+    def read_pages(self, data: bytes, pages: Sequence[int]) -> bytes:
+        """Return a one-page PDF holding the sentence, as OCRmyPDF returns the scan with a text layer added."""
+        return pdf_bytes([f"Scanned notes on the {MARKER} rule."])
+
+
+@pytest.mark.covers("US-023", "AC-10")
+async def test_a_stored_upload_keeps_which_pages_ocr_read_and_with_which_tool(
+    stores: Stores, embedder: FixedLengthEmbedder
+) -> None:
+    """A learner uploads a one-page scan that OCR reads; the upload is then read back by its id.
+
+    Expects the stored upload to list page 1 as read by OCR and to name the OCR tool, as the reply did. Catches the
+    two values not written, written into each other's column, or not read back, so a learner who opens the upload
+    later no longer sees where its text came from.
+    """
+    tracer = NoOpTracerProvider().get_tracer("tests")
+    uploads = Uploads(stores.upload_store, embedder, OneScannedPage(), SIZE, tracer, max_bytes=1_000_000, max_pages=10)
+    added, _created = await uploads.add(stores.course, stores.owner, "scan.pdf", pdf_bytes([""]))
+
+    read = await stores.upload_store.get(stores.owner, added.upload_id)
+
+    found = None if read is None else (read.ocr_pages, read.ocr_engine, read.pages_without_text)
+    assert found == ([1], "test-ocr 1.0", []), f"(OCR pages, OCR tool, pages without text) read back as {found}"

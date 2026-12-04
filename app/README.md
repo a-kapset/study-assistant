@@ -78,7 +78,8 @@ app/
 │   │   ├── prompts.py      # the instructions, the escaped question block (stem, options, key, selection) and the search query
 │   │   └── service.py      # searches the course for the question, declines without a model call, structured reply, the passages shown
 │   ├── uploads/            # a learner's own files in a course
-│   │   ├── service.py      # a PDF to chunks owned by one learner: limits, pages without text, refusals with their codes
+│   │   ├── service.py      # a PDF to chunks owned by one learner: limits, OCR of pages without text, refusals with their codes
+│   │   ├── ocr.py          # OCRmyPDF with Tesseract in a child process: chosen pages only, time limits, one typed error
 │   │   └── repository.py   # uploads as owned rows of the documents table; every read and delete names the learner
 │   ├── learners/           # who sessions, answers and progress belong to
 │   │   ├── service.py      # registers a learner with a random key shown once; finds the learner of a key by the key's SHA-256
@@ -235,7 +236,8 @@ poetry run uvicorn study_assistant.main:create_app --factory
 The service listens on `http://127.0.0.1:8000`; interactive API docs are at `/docs`. It starts even
 when no database is reachable: `/health` answers 200 and `/ready` 503. On Windows, Uvicorn runs on
 an event loop that async psycopg cannot use, so the database is reachable only when the app runs in
-Docker.
+Docker. Scanned pages of uploads need Tesseract on the `PATH`; the app image has it, and without it `/ready`
+reports `"ocr": "unavailable"`.
 
 ## Configuration
 
@@ -558,21 +560,29 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
 
 ```json
 {"upload_id": "0b6c...", "course_id": "demo", "file_name": "notes.pdf", "status": "ready",
- "page_count": 3, "pages_without_text": [], "chunks": 4}
+ "page_count": 3, "pages_without_text": [], "ocr_pages": [2], "ocr_engine": "ocrmypdf 17.14.2, tesseract 5.5.0",
+ "chunks": 4}
 ```
 
 - The file is read page by page like a course source, cleaned and cut into chunks, and each chunk gets a vector;
   all of it is stored in one transaction, so a file that is refused or fails half-way leaves nothing behind.
 - A file is a PDF when the PDF engine can read it, whatever its name or declared type says. The file name is
   kept only as a label: the stored document is named after the upload's id.
-- A page that gives no text is listed in `pages_without_text` and the status is then `partial`. The app cannot
-  tell an empty page from one whose text it could not read, so both are listed. Scanned pages are not read yet.
+- A page without a text layer (a scanned page) is read with OCR: OCRmyPDF with Tesseract, in a child process,
+  on those pages only; pages with a text layer keep it. `ocr_pages` lists the pages read by OCR and `ocr_engine`
+  names the tool and version (`null` when no page needed OCR); a page in neither list had a text layer.
+  The image holds English language data only (`APP_UPLOADS__OCR_LANGUAGES`, `eng`).
+- A page that gives no text even after OCR is listed in `pages_without_text` and the status is then `partial`.
+  The app cannot tell an empty page from one OCR could not read, or that ran past the page time limit
+  (`APP_UPLOADS__OCR_PAGE_TIMEOUT_S`, 60 s), so all are listed.
 - The same bytes sent again by the same learner into the same course answer `200` with the upload stored
-  before and add nothing; a new file answers `201`.
+  before and add nothing, recognised before any page is read (no second OCR); a new file answers `201`.
 - Refusals, each with its own code and nothing stored: `413 upload_too_large` (over `APP_UPLOADS__MAX_BYTES`,
   20 MB by default), `422 not_a_pdf`, `422 too_many_pages` (over `APP_UPLOADS__MAX_PAGES`, 50 by default),
-  `422 no_text_found` (no page gave text), `409 course_not_ingested`. A failing embedding server answers as
-  for ingestion: `503 embedding_unavailable` or `502 embedding_failed`.
+  `422 encrypted_pdf` (locked with a password), `422 no_text_found` (no page gave text, OCR included),
+  `409 course_not_ingested`. An OCR tool that is missing, fails or runs past the time limit of the whole file
+  answers `503 ocr_unavailable`. A failing embedding server answers as for ingestion: `503 embedding_unavailable`
+  or `502 embedding_failed`.
 - `GET /v1/uploads` lists the learner's uploads, `GET` and `DELETE /v1/uploads/{upload_id}` read and delete
   one. With another learner's key an upload's id answers `404`, exactly like an id that does not exist.
   Deleting an upload removes its passages and vectors; deleting a learner removes that learner's uploads.
@@ -584,8 +594,9 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
   include them.
 - An upload gets its vectors in the embedding space configured when it is uploaded. After a change of the
   embedding model it is not found until it is uploaded again; the course itself stays searchable.
-- The trace of an upload has one `upload` span with the byte, page and chunk counts and the upload's id; the
-  file's name and text are never written to a span or a log line.
+- The trace of an upload has one `upload` span with the byte, page, OCR page and chunk counts and the upload's
+  id, and inside it an `ocr` span (pages sent, pages read, tool) when some page needed OCR; the file's name and
+  text are never written to a span or a log line.
 
 ## API
 
@@ -593,7 +604,7 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
 |---|---|---|
 | `GET` | `/health` | Liveness: `{"status": "ok"}` while the process is serving HTTP |
 | `GET` | `/v1/config` | Effective configuration: app version and settings, every secret masked |
-| `GET` | `/ready` | Readiness: 200 `{"status": "ok", "checks": {"db": "ok", "embedder": "ok"}}` when the database and the embedding server answer (with reranking on, also `"reranker"`); 200 with `"status": "degraded"` and the server `"unavailable"` when only a model server is down, since searches then still answer on a weaker path; 503 in the error envelope naming each failed check when the database is down |
+| `GET` | `/ready` | Readiness: 200 `{"status": "ok", "checks": {"db": "ok", "embedder": "ok", "ocr": "ok"}}` when the database, the embedding server and the OCR program answer (with reranking on, also `"reranker"`); 200 with `"status": "degraded"` and the check `"unavailable"` when only a model server is down, since searches then still answer on a weaker path, or the OCR program is missing, since then only uploads of scans fail; 503 in the error envelope naming each failed check when the database is down |
 | `GET` | `/v1/courses` | The enabled courses in the configured order: `id`, `title`, `description`, `language` |
 | `GET` | `/v1/courses/{course_id}` | One course, its stored `corpus` counts (documents, sections, learning objectives, chunks), the configured `embedding_space` and the number of the course's `vectors` in it (0 after a change of model until the next ingestion); 404 for a course not served |
 | `POST` | `/v1/search` | The passages of a course closest to a question: `status` (`ok` / `empty` / `degraded`) and `degraded_reason`, `hits` with score, rank and `origin` (`course` / `upload`), with a learner's key also from that learner's uploads (401 for a key of no learner), the `strategy`, `reranked`, `k`, `min_score` and `embedding_space` used; 404 for a course not served, 409 for a course not fully embedded, 502 when the embedding or rerank server answers with an error (see "Search") |
@@ -606,7 +617,7 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
 | `POST` | `/v1/exams/sessions/{session_id}/answers` | Answer one question: `correct` and `keys`; the same answer again changes nothing; 409 `already_answered`, 422 `unknown_option`, 404 `item_not_in_session` / `session_not_found` |
 | `POST` | `/v1/exams/sessions/{session_id}/explanations` | Explain a wrongly answered question from the course's passages: `explanation`, `abstain_reason`, `passages` (each with `cited`), `invalid_citations`; 409 `answered_correctly` / `not_answered`, 404 `item_not_in_session` / `session_not_found`; search and model failures as `/v1/ask` |
 | `GET` | `/v1/exams/sessions/{session_id}/result` | Answered and correct counts, the course's pass mark and, once all is answered, `passed`; 404 `session_not_found` |
-| `POST` | `/v1/courses/{course_id}/uploads` | Add a PDF as the learner's own material in the course (multipart field `file`, `Authorization: Bearer <key>`): 201 with `upload_id`, `status` (`ready` / `partial`), `page_count`, `pages_without_text`, `chunks`; 200 for the same bytes again; 413 / 422 / 409 with a code for a refused file (see "Uploads") |
+| `POST` | `/v1/courses/{course_id}/uploads` | Add a PDF as the learner's own material in the course (multipart field `file`, `Authorization: Bearer <key>`): 201 with `upload_id`, `status` (`ready` / `partial`), `page_count`, `pages_without_text`, `ocr_pages`, `ocr_engine`, `chunks`; 200 for the same bytes again; 413 / 422 / 409 with a code for a refused file, 503 `ocr_unavailable` (see "Uploads") |
 | `GET` | `/v1/uploads` | The learner's uploads in every course, oldest first |
 | `GET` | `/v1/uploads/{upload_id}` | One upload of the learner; 404 for an unknown id and for another learner's upload alike |
 | `DELETE` | `/v1/uploads/{upload_id}` | Delete one upload of the learner with its passages: 204; 404 as above |

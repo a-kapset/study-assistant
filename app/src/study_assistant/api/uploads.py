@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from study_assistant.courses.models import CourseManifest
 from study_assistant.embed.remote import EmbeddingServiceRequestError, EmbeddingServiceUnavailableError
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
+from study_assistant.uploads.ocr import OcrUnavailableError
 from study_assistant.uploads.service import (
     CourseNotIngestedError,
     Upload,
@@ -68,12 +69,14 @@ def uploads_router(
         """Store a PDF as the learner's own material in the course and say what was stored.
 
         A new file is a 201. The same bytes sent again by the same learner are a 200 with the upload stored before,
-        and add nothing. Pages that gave no text are listed and the status is then "partial".
+        and add nothing. Pages without a text layer are read with OCR and listed as such; pages that gave no text
+        even then are listed too, and the status is then "partial".
 
         A course this app does not serve is a 404 and a course not ingested yet a 409. A file over the size limit
-        is a 413; a file that cannot be read as a PDF, has too many pages or gives no text at all is a 422 with its
-        own code. An embedding server that cannot be reached is a 503 and one that answers with an error a 502. In
-        every such case nothing of the file is stored.
+        is a 413; a file that cannot be read as a PDF, is locked with a password, has too many pages or gives no
+        text at all is a 422 with its own code. An OCR tool that cannot read the file is a 503 "ocr_unavailable".
+        An embedding server that cannot be reached is a 503 and one that answers with an error a 502. In every such
+        case nothing of the file is stored.
         """
         course = courses.get(course_id)
         if course is None:
@@ -88,6 +91,10 @@ def uploads_router(
             return _failed(request, course_id, 422, exc.code, str(exc))
         except CourseNotIngestedError as exc:
             return _failed(request, course_id, 409, "course_not_ingested", str(exc))
+        except OcrUnavailableError as exc:
+            return _failed(
+                request, course_id, 503, "ocr_unavailable", f"the file's scanned pages cannot be read ({exc})"
+            )
         except EmbeddingServiceUnavailableError as exc:
             message = f"the embedding server could not be reached ({exc})"
             return _failed(request, course_id, 503, "embedding_unavailable", message)
@@ -103,6 +110,7 @@ def uploads_router(
             created=created,
             status=upload.status,
             pages=upload.page_count,
+            ocr_pages=len(upload.ocr_pages),
             chunks=upload.chunks,
         )
         return upload

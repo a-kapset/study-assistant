@@ -270,6 +270,11 @@ class UploadSettings(BaseModel):
     max_bytes: int = Field(default=20_000_000, ge=1)
     # The most pages one file may have; a longer file is refused before any page is read.
     max_pages: int = Field(default=50, ge=1)
+    # The languages OCR reads pages without a text layer in, in Tesseract's own form ("eng", "eng+deu"); each one
+    # needs its language data installed next to Tesseract, or OCR fails.
+    ocr_languages: str = Field(default="eng", pattern=r"^[a-z_]+(\+[a-z_]+)*$")
+    # How long OCR may take on one page; a page that takes longer stays without text and is listed as such.
+    ocr_page_timeout_s: float = Field(default=60.0, gt=0, le=600)
 
 
 class AdminSettings(BaseModel):

@@ -25,13 +25,14 @@ from study_assistant.retrieval.repository import Coverage
 from study_assistant.retrieval.service import RERANK_SPAN, CourseNotSearchableError, CourseSearch
 from study_assistant.settings import AskSettings, SearchSettings, Settings
 from study_assistant.tracing import TRACER_NAME, stage_span
-from study_assistant.uploads.service import UPLOAD_SPAN, Uploads
+from study_assistant.uploads.service import OCR_SPAN, UPLOAD_SPAN, Uploads
 
 from ..pdf_files import pdf_bytes
 from .conftest import (
     FakeChatModel,
     FakeDatabase,
     FakeEmbedder,
+    FakePageReader,
     FakeReranker,
     FakeSearchStore,
     FakeUploadStore,
@@ -298,7 +299,13 @@ async def test_the_upload_span_holds_counts_and_ids_but_no_file_name_and_no_text
     data = pdf_bytes([f"My private note about {CANARY}."])
     tracer = traces.provider.get_tracer(TRACER_NAME)
     uploads = Uploads(
-        FakeUploadStore(), fake_embedder, ChunkSize(size=1000, overlap=100), tracer, max_bytes=100_000, max_pages=5
+        FakeUploadStore(),
+        fake_embedder,
+        FakePageReader(),
+        ChunkSize(size=1000, overlap=100),
+        tracer,
+        max_bytes=100_000,
+        max_pages=5,
     )
 
     await uploads.add(load_course(REPO_COURSES, "demo"), uuid4(), f"{CANARY}.pdf", data)
@@ -309,3 +316,38 @@ async def test_the_upload_span_holds_counts_and_ids_but_no_file_name_and_no_text
     assert counted == (len(data), 1, 1), f"the upload span counts (bytes, pages, passages) as {counted}"
     written = [str(value) for one in traces.spans() for value in (one.attributes or {}).values()]
     assert not any(CANARY in value for value in written), f"a span holds the file's name or text: {written}"
+
+
+@pytest.mark.covers("US-023", "AC-13")
+@pytest.mark.anyio
+async def test_the_ocr_span_sits_in_the_upload_span_and_counts_pages_without_their_text(
+    fake_embedder: FakeEmbedder, traces: Traces
+) -> None:
+    """Uploads a scan of two pages without a text layer; OCR reads a word that occurs nowhere else on page 1 and
+    nothing on page 2.
+
+    Expects one OCR span inside the upload span that counts two pages sent and one read and names the OCR tool, and
+    no attribute of any span holding that word. Catches OCR time hidden in the upload span (a slow stage nobody can
+    see) and the text OCR read written into the trace.
+    """
+    tracer = traces.provider.get_tracer(TRACER_NAME)
+    uploads = Uploads(
+        FakeUploadStore(),
+        fake_embedder,
+        FakePageReader([f"Scanned note about {CANARY}.", ""]),
+        ChunkSize(size=1000, overlap=100),
+        tracer,
+        max_bytes=100_000,
+        max_pages=5,
+    )
+
+    await uploads.add(load_course(REPO_COURSES, "demo"), uuid4(), "scan.pdf", pdf_bytes(["", ""]))
+
+    ocr, upload = traces.named(OCR_SPAN), traces.named(UPLOAD_SPAN)
+    attributes = dict(ocr.attributes or {})
+    counted = (attributes.get("ocr.pages_sent"), attributes.get("ocr.pages_read"), attributes.get("ocr.engine"))
+    assert counted == (2, 1, "fake-ocr 1.0"), f"the OCR span holds (sent, read, tool) = {counted}"
+    assert ocr.parent is not None and upload.context is not None, "the OCR span has no parent"
+    assert ocr.parent.span_id == upload.context.span_id, "the OCR span is not inside the upload span"
+    written = [str(value) for one in traces.spans() for value in (one.attributes or {}).values()]
+    assert not any(CANARY in value for value in written), f"a span holds text read by OCR: {written}"

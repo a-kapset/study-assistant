@@ -7,6 +7,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
 from uuid import UUID, uuid4
 
+import pypdfium2
 import pytest
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
@@ -33,7 +34,10 @@ from study_assistant.settings import (
     RerankSettings,
     Settings,
 )
+from study_assistant.uploads.ocr import OcrUnavailableError
 from study_assistant.uploads.service import PreparedUpload, Upload, upload_status
+
+from ..pdf_files import pdf_bytes
 
 ADMIN_KEY = "unit-test-admin-key"
 # A valid embedding model choice; unit tests never download or load it.
@@ -424,6 +428,38 @@ class FakeLearnerStore:
         return bool(hashes)
 
 
+class FakePageReader:
+    """OCR that reads the pages it is given from a list of texts, as OCRmyPDF does, and records every call.
+
+    ``texts`` holds what OCR would read on each page of the file, from page 1; an empty string is a page OCR cannot
+    read. Without ``texts`` it reads nothing at all. ``available`` False makes the tool missing, ``failing`` makes
+    every run fail as a whole.
+    """
+
+    engine = "fake-ocr 1.0"
+
+    def __init__(self, texts: Sequence[str] | None = None, *, available: bool = True, failing: bool = False) -> None:
+        """Keep what each page would read as and how the tool behaves; no call is made yet."""
+        self.texts = list(texts) if texts is not None else None
+        self.is_available = available
+        self.failing = failing
+        self.calls: list[tuple[int, ...]] = []
+
+    def available(self) -> bool:
+        """Say whether the tool is installed, as configured."""
+        return self.is_available
+
+    def read_pages(self, data: bytes, pages: Sequence[int]) -> bytes:
+        """Record the pages asked for and return a PDF whose asked pages carry their OCR text; the other pages, like
+        the ones OCR could not read, come back without text, which the caller must not mistake for OCR output."""
+        self.calls.append(tuple(pages))
+        if not self.is_available or self.failing:
+            raise OcrUnavailableError("the fake OCR tool cannot run")
+        page_count = len(pypdfium2.PdfDocument(data))
+        texts = self.texts or [""] * page_count
+        return pdf_bytes([texts[number - 1] if number in pages else "" for number in range(1, page_count + 1)])
+
+
 class FakeUploadStore:
     """Keeps uploads in memory with the rules the database enforces: an upload is found only for its own learner,
     and the same bytes from one learner in one course are stored once."""
@@ -461,6 +497,8 @@ class FakeUploadStore:
             status=upload_status(prepared.pages_without_text),
             page_count=prepared.page_count,
             pages_without_text=list(prepared.pages_without_text),
+            ocr_pages=list(prepared.ocr_pages),
+            ocr_engine=prepared.ocr_engine,
             chunks=len(prepared.chunks),
         )
         self.stored.append((learner_id, prepared.sha256, upload, prepared))
@@ -626,3 +664,9 @@ def fake_learner_store() -> FakeLearnerStore:
 def fake_upload_store() -> FakeUploadStore:
     """A fresh store without uploads for one test."""
     return FakeUploadStore()
+
+
+@pytest.fixture
+def fake_page_reader() -> FakePageReader:
+    """OCR that is installed and reads nothing, so pages without a text layer stay without text."""
+    return FakePageReader()

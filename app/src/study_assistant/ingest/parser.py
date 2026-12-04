@@ -23,6 +23,10 @@ class SourceParseError(ValueError):
     """A source file is not a readable PDF; the message names the file and what the PDF engine reported."""
 
 
+class EncryptedPdfError(SourceParseError):
+    """A source file is a PDF locked with a password; none of its pages can be read without it."""
+
+
 class TooManyPagesError(ValueError):
     """A PDF has more pages than the caller accepts; no page of it was read."""
 
@@ -92,6 +96,10 @@ def parse_pdf_bytes(data: bytes, path: Path, max_pages: int | None = None) -> Pa
         try:
             pdf = pypdfium2.PdfDocument(data)
         except pypdfium2.PdfiumError as exc:
+            # The engine tells a password-locked file apart only by its error code, never in a way a file name or
+            # a message text could imitate.
+            if exc.err_code == pypdfium2.raw.FPDF_ERR_PASSWORD:
+                raise EncryptedPdfError(f"{path} is locked with a password") from exc
             raise SourceParseError(f"{path} cannot be read as a PDF: {exc}") from exc
         try:
             if max_pages is not None and len(pdf) > max_pages:
