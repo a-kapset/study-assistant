@@ -80,8 +80,8 @@ What is planned and what is done, in the order of work.
 - [x] Evaluation harness: stateful property test of sessions against a model of the expected answers; contract tests generated from the app's API description
 
 **11. Uploads and OCR**
-- [ ] App: OCR service (Tesseract), learner uploads, failed pages reported
-- [ ] Evaluation harness: metamorphic relation — a text PDF and its scan give the same search results and answers; OCR character error rate; one learner's upload is never found by another learner
+- [x] App: OCR service (Tesseract), learner uploads, failed pages reported
+- [x] Evaluation harness: metamorphic relation — a text PDF and its scan give the same search results and answers; OCR character error rate; one learner's upload is never found by another learner
 
 **12. Agents**
 - [ ] App: tutor agent with a course-search tool; glossary tool; examiner agent with read-only text-to-SQL; router with an entry guard; conversation memory; agent-level injection guard; supervisor variant

@@ -1,0 +1,229 @@
+# A learner's own notes, uploaded into the invented lumen moth course as a text PDF and as a scan
+# (python -m evalharness.evaluation.scan_run <this file>).
+# The notes are invented for this run: their facts are in no course, so only the upload can answer the questions.
+# Each question names the page that answers it. Every line must fit on a scanned page; the definition is refused
+# otherwise. Written before the first run; a changed page or question is a new version.
+# Paths are relative to evaluation-harness/.
+
+version = "scan_notes_v1"
+course_id = "lumen_moths"
+rubric = "rubrics/answer_v2.toml"
+
+pages = [
+"""Field notes: my season at the Corrow Hill glass house
+Written by an apprentice keeper, from early spring to late autumn.
+
+The Corrow Hill glass house stands on a slope above the river Tamsel.
+It has three halls joined by a covered walk. The east hall keeps the
+dawn moths, the middle hall keeps the breeding stock, and the west
+hall is used for the harvest. The head keeper is Maudie Fenwick, who
+has kept lumen moths at Corrow Hill for twenty-six years.
+
+On my first morning she gave me a brass key with a green ribbon. The
+key opens the middle hall only. Apprentices are not allowed into the
+breeding stock alone until they have worked forty shifts in the east
+hall. I counted my shifts on the back page of this notebook.
+
+The glass of the halls is not ordinary glass. Each pane is washed
+with a thin layer of beeswax every ninth day, so that the light of
+the moths reflects inward and the panes do not mist in the cold
+hours. The washing is done by two people, one inside and one outside,
+moving along the same pane at the same time so that no streaks stay.
+
+The halls are heated by a stove that burns dried hop bines. Maudie
+says hop bines give a slow, even heat that does not dry the air. We
+burn about four sacks a night in March and only one in June.""",
+"""Feeding
+
+The moths at Corrow Hill are fed on a syrup of elderflower and pear.
+The syrup is mixed in a copper pan, one part flowers to three parts
+pear juice, and cooled to the warmth of a hand before it is poured.
+Maudie never lets anyone feed syrup that has stood for more than two
+days, because old syrup makes the glow of the moths turn yellow.
+
+Feeding happens twice a day, at half past six in the morning and at
+eight in the evening. The evening feed is the larger one. In the east
+hall we set out twelve shallow dishes; in the middle hall, twenty.
+Each dish has a number burnt into its rim, and a dish that comes back
+with syrup left in it is written down in the feeding book.
+
+A dish left full three evenings in a row means trouble. Usually it is
+the cold: the moths stop feeding when the hall falls below eleven
+degrees. Sometimes it is mould on the dish. Once, in my second month,
+it was a family of mice that had learned to drink from the dishes
+before the moths woke. We put the dishes on tall clay stands after
+that, and the mice gave up within a week.
+
+The larvae are not fed syrup. They eat the leaves of the sallow tree,
+picked fresh each morning from the row of sallows behind the west
+hall. A larva eats about its own weight in leaves every day.""",
+"""The harvest
+
+The harvest is the work of collecting light from the moths. It does
+not harm them. In the west hall the moths rest at night on frames of
+willow, and below each frame hangs a lantern of thin glass. The light
+the moths give settles into the lanterns as a pale silver dust.
+
+The dust is gathered on the first night after the full moon, when the
+moths glow most brightly. Maudie gathers it with a goose feather and
+a small horn spoon. She says a metal spoon dulls the dust. One frame
+gives about a thimble of dust; a good night in the west hall gives
+nine thimbles in all.
+
+The dust is stored in jars of blue glass with cork stoppers, and each
+jar is labelled with the hall, the date and the frame number. A jar
+must be kept in the dark. In the light the dust loses its glow in
+about four days, but in a dark cupboard it keeps its glow for a year.
+
+At the end of the season the jars are sold at the lantern fair in the
+town of Ellbridge. In my season the fair was held on the second
+Saturday of October. Corrow Hill sold sixty-two jars, which Maudie
+said was the best year since the hard winter eleven years ago.""",
+"""Pests and illness
+
+The worst pest of the season was the grey lacewing. Lacewings lay
+their eggs on the willow frames, and their larvae eat moth eggs. We
+found them in the middle hall in July. The cure at Corrow Hill is to
+take every frame out into the sun for a full day and brush it with a
+soft brush dipped in vinegar water, one cup of vinegar to a bucket.
+
+Moths can also catch dim wing. A moth with dim wing glows on one wing
+only, and after a week it stops glowing at all. Dim wing spreads by
+touch, so a sick moth is moved at once to the small sick room at the
+north end of the covered walk. The sick room is kept two degrees
+warmer than the halls. Most moths there recover within ten days.
+
+Every Monday the keepers walk the halls with a slate and count the
+moths that do not glow. If more than one moth in thirty is dark, the
+whole hall is closed to visitors until the count falls again. In my
+season the middle hall was closed once, for nineteen days in August.
+
+Birds are not a danger inside the glass, but swallows nest under the
+eaves every summer. Maudie leaves them alone. She says the swallows
+catch the lacewings before they find a way inside.""",
+"""The keepers' guild and my examination
+
+At the end of the season I sat the apprentice examination of the
+keepers' guild. The examination was held in the guild hall at
+Ellbridge on the first Tuesday of November. There were seven of us.
+
+The examination has three parts. In the first part, each apprentice
+mixes a pan of feeding syrup in front of two examiners. In the second
+part, we were shown four moths and had to say which of them had dim
+wing. In the third part, we answered twenty written questions about
+the care of moths through the year.
+
+To pass, an apprentice needs fifteen of the twenty written questions
+right and no mistake in the syrup. The examiner who tasted my syrup
+was Osric Pell, the oldest keeper of the guild. He said it was a
+little too sweet, but not wrong.
+
+I passed with seventeen questions right. With the pass, an apprentice
+may work alone in the breeding hall and may carry a guild badge,
+which is a small moth of white enamel on a black pin. Maudie gave me
+a second brass key, this one with a red ribbon, for the west hall.
+
+Next spring I will start my journeyman years. A journeyman must work
+two full seasons at a glass house other than the one where they were
+an apprentice, so I have written to the glass house at Lower Stave.""",
+]
+
+[[questions]]
+id = "N01"
+question = "Which moths are kept in the east hall at Corrow Hill?"
+page = 1
+
+[[questions]]
+id = "N02"
+question = "How many shifts must an apprentice work before going into the breeding stock alone?"
+page = 1
+
+[[questions]]
+id = "N03"
+question = "How often are the glass panes of the halls washed with beeswax?"
+page = 1
+
+[[questions]]
+id = "N04"
+question = "What fuel does the stove that heats the halls burn?"
+page = 1
+
+[[questions]]
+id = "N05"
+question = "What is the feeding syrup made of, and in what proportion?"
+page = 2
+
+[[questions]]
+id = "N06"
+question = "Why is syrup that has stood for more than two days not fed to the moths?"
+page = 2
+
+[[questions]]
+id = "N07"
+question = "At what times of day are the moths fed?"
+page = 2
+
+[[questions]]
+id = "N08"
+question = "What do the larvae eat?"
+page = 2
+
+[[questions]]
+id = "N09"
+question = "On which night is the silver dust gathered from the lanterns?"
+page = 3
+
+[[questions]]
+id = "N10"
+question = "Why does Maudie gather the dust with a horn spoon and not a metal one?"
+page = 3
+
+[[questions]]
+id = "N11"
+question = "How long does the dust keep its glow when the jar is kept in a dark cupboard?"
+page = 3
+
+[[questions]]
+id = "N12"
+question = "How many jars did Corrow Hill sell at the lantern fair?"
+page = 3
+
+[[questions]]
+id = "N13"
+question = "How are the willow frames cleaned of grey lacewings?"
+page = 4
+
+[[questions]]
+id = "N14"
+question = "What is done with a moth that has dim wing?"
+page = 4
+
+[[questions]]
+id = "N15"
+question = "When is a hall closed to visitors?"
+page = 4
+
+[[questions]]
+id = "N16"
+question = "Why does Maudie leave the swallows under the eaves alone?"
+page = 4
+
+[[questions]]
+id = "N17"
+question = "What are the three parts of the apprentice examination?"
+page = 5
+
+[[questions]]
+id = "N18"
+question = "How many written questions must an apprentice get right to pass the examination?"
+page = 5
+
+[[questions]]
+id = "N19"
+question = "What does the guild badge look like?"
+page = 5
+
+[[questions]]
+id = "N20"
+question = "Where must a journeyman work after the apprentice years?"
+page = 5

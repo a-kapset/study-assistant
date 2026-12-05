@@ -6,9 +6,11 @@ goes through the app too: the learner that owns a leftover upload is removed wit
 deletes the learner's uploads with it. Nothing is written to or deleted from the database directly.
 """
 
+import io
 from collections.abc import Sequence
 
 import httpx2
+import pypdfium2
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont
 
@@ -25,6 +27,9 @@ PDF_CONTENT_TYPE = "application/pdf"
 _SCAN_SIZE_PX = (1654, 2339)
 _SCAN_FONT_PX = 36
 _SCAN_LEFT_PX, _SCAN_TOP_PX, _SCAN_LINE_PX = 150, 150, 60
+_SCAN_DPI = 200
+# PDF sizes are in points, 72 to the inch.
+_POINTS_PER_INCH = 72
 
 
 def text_pdf(pages: Sequence[str]) -> bytes:
@@ -51,6 +56,50 @@ def scan_pdf(pages: Sequence[str]) -> bytes:
             draw.text((_SCAN_LEFT_PX, _SCAN_TOP_PX + number * _SCAN_LINE_PX), line, fill=0, font=font)
         pdf.add_page()
         pdf.image(image, x=0, y=0, w=pdf.w, h=pdf.h)
+    return bytes(pdf.output())
+
+
+def scan_misfit(text: str) -> str | None:
+    """Say why ``text`` does not fit on one page of ``scan_pdf``, or return None when it fits.
+
+    ``scan_pdf`` draws every line as it is and never wraps it: a line wider than the picture, or more lines than
+    the page holds, would be cut off in the scan while the text PDF keeps it, and the cut text would be counted as
+    an error of OCR.
+    """
+    font = ImageFont.load_default(size=_SCAN_FONT_PX)
+    width, height = _SCAN_SIZE_PX
+    lines = text.split("\n")
+    room = (height - 2 * _SCAN_TOP_PX) // _SCAN_LINE_PX
+    if len(lines) > room:
+        return f"{len(lines)} lines, a scanned page holds {room}"
+    for line in lines:
+        if font.getlength(line) > width - 2 * _SCAN_LEFT_PX:
+            return f"the line {line!r} is wider than a scanned page"
+    return None
+
+
+def pdf_pages(source: bytes, pages: Sequence[int]) -> bytes:
+    """Return a PDF made of the given pages of ``source`` (numbered from 1), in that order, as they are: a page
+    with a text layer keeps it."""
+    original = pypdfium2.PdfDocument(source)
+    copy = pypdfium2.PdfDocument.new()
+    copy.import_pages(original, pages=[page - 1 for page in pages])
+    out = io.BytesIO()
+    copy.save(out)
+    return out.getvalue()
+
+
+def rendered_scan(source: bytes, pages: Sequence[int]) -> bytes:
+    """Return a scan of the given pages of ``source`` (numbered from 1): every page drawn into a grey picture at
+    the resolution of ``scan_pdf`` and put on a page of the same size, without any text layer."""
+    original = pypdfium2.PdfDocument(source)
+    pdf = FPDF(unit="pt")
+    for number in pages:
+        page = original[number - 1]
+        width, height = page.get_size()
+        image = page.render(scale=_SCAN_DPI / _POINTS_PER_INCH, grayscale=True).to_pil()
+        pdf.add_page(format=(width, height))
+        pdf.image(image, x=0, y=0, w=width, h=height)
     return bytes(pdf.output())
 
 

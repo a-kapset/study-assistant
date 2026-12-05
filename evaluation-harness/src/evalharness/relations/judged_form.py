@@ -135,7 +135,16 @@ def form_verdict(outcomes: Sequence[FormOutcome], min_meaningful_change: float) 
     often). Violated: the whole interval lies below zero, so the transformation changes results more often than
     repeating does. Otherwise not confirmed: the cases are too few to tell.
     """
-    change = kept_change(outcomes)
+    return drop_verdict(kept_change(outcomes), min_meaningful_change)
+
+
+def drop_verdict(change: Change | None, min_meaningful_change: float) -> RelationVerdict | None:
+    """Judge whether a share falls from the control to the transformation; None when there is no change to judge.
+
+    Only a drop counts: a share that grows is no defect of an invariance relation. Holds: the lower end of the
+    interval lies above minus the declared smallest change, so a drop that large is ruled out. Violated: the whole
+    interval lies below zero. Otherwise not confirmed: the cases are too few to tell.
+    """
     if change is None:
         return None
     if change.interval is None:

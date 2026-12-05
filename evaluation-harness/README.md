@@ -21,7 +21,9 @@ Which metamorphic relations are checked, what they change and what they found: [
 - [openevals](https://github.com/langchain-ai/openevals) and
   [langchain-anthropic](https://pypi.org/project/langchain-anthropic/) for the judge model (also in `eval`)
 - [fpdf2](https://py-pdf.github.io/fpdf2/) and [Pillow](https://python-pillow.org/) for the PDF files the upload
-  checks send: typed text, and scans drawn as pictures without a text layer (also in `eval`)
+  checks send: typed text, and scans drawn as pictures without a text layer; [pypdfium2](https://pypdfium2.readthedocs.io/)
+  to cut pages out of a course file and draw them as a scan; [jiwer](https://github.com/jitsi/jiwer) for the
+  character error rate of OCR (all in `eval`)
 - [Poetry 2](https://python-poetry.org/) for dependencies and the virtual environment
 - Development: [pytest](https://docs.pytest.org/) with [pytest-asyncio](https://pytest-asyncio.readthedocs.io/),
   [Hypothesis](https://hypothesis.readthedocs.io/) (draws the inputs of the relation tests on search),
@@ -36,7 +38,8 @@ evaluation-harness/
 ├── poetry.lock
 ├── METRICS.md              # the formula and meaning of every metric the harness reports
 ├── RELATIONS.md            # the metamorphic relations: transformation, relation type, results
-├── datasets/               # per course: retrieval gold set declarations (questions stay local), Q&A sets, paraphrase pairs
+├── datasets/               # per course: retrieval gold set declarations (questions stay local), Q&A sets, paraphrase pairs,
+│                           # the documents and questions of the scan relation
 ├── mutants/                # per course: the catalogs of defects planted in the running app, the checks they go through,
 │                           # and patches/ for the defects planted in its code
 ├── rubrics/                # the checks a judge model and a human labeller both answer, one versioned file each
@@ -49,15 +52,16 @@ evaluation-harness/
 ├── src/evalharness/
 │   ├── settings.py         # where the system under test is (EVAL_*), and the values shared with the stack's .env
 │   ├── corpus_db.py        # direct reads of the app's stored corpus, as the read-only database role
-│   ├── datasets/           # the retrieval gold set (built from a local question bank), the Q&A set and paraphrase
-│   │                       #   pair files and their checks
+│   ├── datasets/           # the retrieval gold set (built from a local question bank), the Q&A set, paraphrase
+│   │                       #   pair and scan relation files and their checks
 │   ├── oracles/            # scores one search or one answer against the gold section, and sums up a run;
 │   │                       #   the result and progress practice sessions must report, from the answers sent;
 │   │                       #   which options an explanation names
-│   ├── evaluation/         # the retrieval, answer, paraphrase and latency runs: checks, requests, run records,
-│   │                       #   commands
+│   ├── evaluation/         # the retrieval, answer, paraphrase, latency and scan runs: checks, requests, run
+│   │                       #   records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
-│   │                       #   transformations of a question's options and of an explanation's whitespace
+│   │                       #   transformations of a question's options and of an explanation's whitespace;
+│   │                       #   a text PDF against its scan: OCR's error rate and the three shares
 │   ├── mutation/           # mutant runs: catalog, patches of the app's code, proofs of apply and restore, checks,
 │   │                       #   records, kill matrix, the tables of an experiment report
 │   ├── stats/              # confidence intervals, target verdicts, and the change between two runs
@@ -373,6 +377,22 @@ stack is configured for. [Hypothesis](https://hypothesis.readthedocs.io/) draws 
 of up to twelve words from a stored passage, and the lowest scores lie between the scores of a search without a
 lowest score, so they cut the result at different places. On a failure it prints the smallest question and limits
 that still break the relation.
+
+The relation "a text PDF and its scan" uploads one document as text twice (the second time as the control) and
+as a scan, as three registered learners, and compares search, answers and the text OCR read
+([RELATIONS.md](RELATIONS.md#r7--a-text-pdf-and-its-scan)). A definition file names the document: pages written
+in it (`datasets/lumen_moths/scan_notes_v1.toml`), or pages of the stack's local course file with the questions of
+its Q&A set (`datasets/istqb_ctfl/scan_pages_v1.toml`, needs the course file on this machine). With a rubric, every
+question is also asked and judged, so new calls are paid; start the proxy in record mode for them:
+
+```powershell
+poetry run python -m evalharness.evaluation.scan_run datasets/lumen_moths/scan_notes_v1.toml
+```
+
+The run writes `runs/scan/<version>/run.json` and `report.md` and never writes over an earlier run of the same
+version. It is refused, with exit code 2, when the text version needed OCR, when a page of the scan was read from a
+text layer, when a written page does not read back from the app exactly as written, or when a test upload is left
+after the run; its learners are removed at the end, with their uploads.
 
 ## Mutant runs
 

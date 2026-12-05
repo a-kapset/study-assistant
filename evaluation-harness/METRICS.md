@@ -1306,7 +1306,96 @@ runs". The verdict of the relation, with the smallest meaningful change $`m = 0.
 When every difference $`k^{t}_{i} - k^{c}_{i}`$ is the same, there is no interval, and the relation holds unless
 that difference is negative.
 
+## A text PDF and its scan
+
+Code: [`src/evalharness/relations/scan.py`](src/evalharness/relations/scan.py). What the relation is and its
+results: [RELATIONS.md](RELATIONS.md#r7--a-text-pdf-and-its-scan).
+
+### Character error rate of OCR
+
+Every page of the document is uploaded alone twice: as text and as a scan. The text each upload gave is read back
+from its stored passages, and whitespace is made uniform in both (every run of spaces and line breaks becomes one
+space); letters, digits, punctuation and letter case all count.
+
+**Errors of a page**, $`e_{p}`$ — the fewest characters that must be changed, removed or added to turn the text of
+the text version into the text OCR read (the edit distance):
+
+```math
+e_{p} = S_{p} + D_{p} + I_{p}
+```
+
+where
+
+- $`S_{p}`$ — characters of page $`p`$ OCR read as another character;
+- $`D_{p}`$ — characters of page $`p`$ OCR did not read;
+- $`I_{p}`$ — characters OCR read on page $`p`$ that the text version does not have.
+
+**Character error rate of a page**, $`\mathrm{CER}_{p}`$, **of the document**, $`\mathrm{CER}`$, and its **worst
+page**, $`\mathrm{CER}_{\max}`$:
+
+```math
+\mathrm{CER}_{p} = \frac{e_{p}}{N_{p}} \qquad \mathrm{CER} = \frac{\sum_{p=1}^{P} e_{p}}{\sum_{p=1}^{P} N_{p}} \qquad \mathrm{CER}_{\max} = \max_{p} \mathrm{CER}_{p}
+```
+
+where
+
+- $`e_{p}`$ — the errors of page $`p`$, as above;
+- $`N_{p}`$ — the characters of page $`p`$ in the text version;
+- $`P`$ — the pages of the document. A page OCR read nothing on stays in: its $`e_{p}`$ is $`N_{p}`$.
+
+$`\mathrm{CER}`$ weighs every character alike, so a long page counts more than a short one. Text read in another
+order counts as errors: a page header the text layer gives first and OCR reads last is removed in one place and
+added in another, about twice its length. The report lists the first places where the two texts differ, word by
+word, so misread characters and text in another order can be told apart. The edit distance is computed by jiwer.
+
+### The two search shares
+
+Every question is searched as three learners: the one with the text version (subscript $`x`$), the one with the
+same text version uploaded again (the control, $`c`$) and the one with the scan ($`t`$).
+
+**Answer found**, $`f^{x}_{i}`$, $`f^{c}_{i}`$, $`f^{t}_{i}`$ — whether the first 5 passages of the learner's usual
+search for question $`i`$ hold a passage of the learner's upload from a page that answers it:
+
+```math
+f^{u}_{i} = \mathbf{1}\bigl[\, \exists\, h \in H^{u}_{i,5} : \; h \text{ is from the upload and } [a_{h}, b_{h}] \cap G_{i} \neq \varnothing \,\bigr]
+```
+
+where
+
+- $`u`$ — one of the three learners $`x`$, $`c`$, $`t`$;
+- $`H^{u}_{i,5}`$ — the first 5 passages of learner $`u`$'s search for question $`i`$, with the app's own number of
+  passages and lowest score;
+- $`a_{h}`$, $`b_{h}`$ — the first and the last page passage $`h`$ comes from;
+- $`G_{i}`$ — the pages that answer question $`i`$: the page a written question names, or, for course pages, the
+  pages the stored passages of its answer section come from, numbered as in the upload;
+- $`\mathbf{1}[\dots]`$ — 1 when the condition in the brackets is true, otherwise 0.
+
+**First passages kept**, $`s^{c}_{i}`$ and $`s^{t}_{i}`$ — whether the control's and the scan's first 5 passages
+share at least 4 with the text version's:
+
+```math
+s^{u}_{i} = \mathbf{1}\bigl[\, \lvert L^{u}_{i,5} \cap L^{x}_{i,5} \rvert \ge 4 \,\bigr]
+```
+
+where
+
+- $`u`$ — the control $`c`$ or the scan $`t`$;
+- $`L^{u}_{i,5}`$ — the names of the first 5 passages of learner $`u`$'s search for question $`i`$ with no lowest
+  score. A course passage is named by its id; a passage of an upload by its place in the upload, so the third
+  passage of the text version and the third passage of the scan get the same name;
+- $`L^{x}_{i,5}`$ — the same for the text version.
+
+Each share is judged like the relations on a judged verdict, with $`f`$ or $`s`$ in place of $`k`$: the change
+from the control to the scan $`\Delta = \frac{1}{n} \sum_{i=1}^{n} (f^{t}_{i} - f^{c}_{i})`$, and the same for
+$`s`$, with its bootstrap interval, and the verdict with $`m = 0.10`$. $`n`$ is the number of questions whose every
+search ran. The judged answers use the kept results $`k`$ of the section above, with one more check next to the
+judge's: whether the app answered at all.
+
 ## Changes
+
+- **2026-12-05 — a text PDF and its scan.** New: the character error rate of OCR per page, over a document and on
+  its worst page; the share of questions whose answer page is among the first 5 passages, and the share whose first
+  5 passages keep at least 4 of the text version's, both against a control.
 
 - **2026-11-30 — agreement of the labels with themselves.** New: the judge-agreement numbers applied to a second
   labelling of some cases against the first one.

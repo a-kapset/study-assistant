@@ -46,7 +46,9 @@ eval = [
     "openevals (>=0.2.5,<0.3.0)",
     "langchain-anthropic (>=1.7.13,<2.0.0)",
     "fpdf2 (>=2.9.0,<3.0.0)",
-    "pillow (>=13.0.0,<14.0.0)"
+    "pillow (>=13.0.0,<14.0.0)",
+    "jiwer (>=4.0.0,<5.0.0)",
+    "pypdfium2 (>=5.15.2,<6.0.0)"
 ]
 report = [
     "cogapp (>=3.6.1,<4.0.0)"
@@ -83,6 +85,12 @@ warn_redundant_casts = true
 no_implicit_optional = true
 strict_equality = true
 warn_unreachable = true
+
+[[tool.mypy.overrides]]
+# pypdfium2 ships no type information. It is used only to cut and draw pages of a test file, behind functions with
+# explicit types, so untyped values do not spread through the harness.
+module = ["pypdfium2.*"]
+ignore_missing_imports = true
 
 
 [tool.pytest]

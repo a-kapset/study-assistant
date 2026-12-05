@@ -134,6 +134,25 @@ class CorpusReader:
             counts["vectors"] += self._count(statement, file)
         return counts
 
+    def upload_chunks(self, upload_id: str) -> list[tuple[str, str]]:
+        """Return the id and the text of every chunk of one upload, in the order the app cut them."""
+        rows = self._conn.execute(
+            "SELECT chunk_id, text FROM chunks WHERE source_file = %s ORDER BY position", (f"uploads/{upload_id}",)
+        ).fetchall()
+        return [(chunk_id, text) for chunk_id, text in rows]
+
+    def section_pages(self, course_id: str, source_file: str) -> dict[str, set[int]]:
+        """Map every section of one source file of a course to the pages its stored chunks come from."""
+        rows = self._conn.execute(
+            "SELECT section_id, page_start, page_end FROM chunks"
+            " WHERE course_id = %s AND source_file = %s AND section_id IS NOT NULL",
+            (course_id, source_file),
+        ).fetchall()
+        pages: dict[str, set[int]] = {}
+        for section_id, first, last in rows:
+            pages.setdefault(section_id, set()).update(range(first, last + 1))
+        return pages
+
     def _count(self, statement: str | sql.Composed, value: str) -> int:
         """Run a count statement with one parameter and return its number."""
         row = self._conn.execute(statement, (value,)).fetchone()

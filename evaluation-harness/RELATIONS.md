@@ -15,6 +15,7 @@ stay true, what variation is accepted, how it is judged, and its latest results.
 | R4 | Raise the lowest score | Monotonicity: no passage under the score and never more passages; by meaning alone, exactly the earlier passages that reach it | `/v1/search` | 2026-11-15 |
 | R5 | Move the texts of a question's options one place under the same ids | Invariance: the explanation gets the same verdicts and names the options that now hold the correct texts | explanation of a wrong answer, read by the judge model | 2026-11-29 |
 | R6 | Grow the whitespace of an explanation | Invariance: the judge gives the same verdicts | the judge model | 2026-11-29 |
+| R7 | Upload a document as a scan instead of a text PDF | Invariance: the answer page is found, the first passages and the judged answer verdicts are kept | learner uploads: OCR, search, answers | 2026-12-05 |
 
 ## R1, R2 — reworded question on search
 
@@ -353,3 +354,103 @@ check the judge agrees on least with the labels, and it carries almost every cha
 defect of the rule's code: an interval reaching far above zero was reported as "not confirmed" although the rule
 as written only asks that results are not kept less often; the code was corrected before R5 was run, and R6 was
 judged again from the same recorded replies.
+
+## R7 — a text PDF and its scan
+
+**Transformation.** A learner uploads a document as a scan: every page only a picture, without a text layer, so
+the app reads it with OCR (OCRmyPDF and Tesseract) instead of taking the text from the file. The words on the
+pages are the same as in the text version, so this is a change of form that keeps the content. Two documents, with
+the same rule:
+
+- invented notes of a learner, five pages written for the run in
+  [`datasets/lumen_moths/scan_notes_v1.toml`](datasets/lumen_moths/scan_notes_v1.toml), with 20 questions, each
+  naming the page that answers it; the harness draws the text PDF and the scan (`testdata/uploads.py`). Their facts
+  are in no course, so only the upload answers them. Runs anywhere the stack runs;
+- pages 39-48 of the first course's syllabus,
+  [`datasets/istqb_ctfl/scan_pages_v1.toml`](datasets/istqb_ctfl/scan_pages_v1.toml): the same pages cut from the
+  course file as they are, and drawn as pictures at 200 dots per inch. The questions are the 24 answerable questions
+  of the course's Q&A set whose answer section lies on these pages. Real layout, tables and terms; the file stays
+  on the local machine, so this run is local only, and its answers are not judged.
+
+**The control.** Search does not vary between two identical uploads, but the app's model and the judge do. So
+every number is also measured on the text version uploaded a second time, by another learner, and the scan is
+judged against that control, question by question. Each of the three uploads has its own learner, so a search
+sees one of them only; every answer and every judge call of each upload is a new call, never one served from a
+recording of another upload.
+
+**What must stay true, and what may vary.**
+
+- **Answer found.** The first 5 passages of a learner's usual search (the app's own number of passages and lowest
+  score) hold a passage of the upload from a page that answers the question; the share of questions.
+- **First passages kept.** The first 5 passages of a search with no lowest score share at least 4 with those of the
+  text version, in any order (a passage of an upload is named by its place in the upload); the share of questions.
+- **Answer verdicts kept.** For the notes: the answer gets the same results as the answer of the text version: the
+  app answered or declined, and the judge's yes or no on `supported` and `answers_question`
+  ([`rubrics/answer_v2.toml`](rubrics/answer_v2.toml)); a declined answer passes none of the judge's checks. The
+  wording of the answer may differ.
+
+Each of the three is judged by the change of its share from the control to the scan with its 95 % interval, by the
+one-sided rule of R5 and R6: **holds** when the lower end lies above -0.10, **violated** when the whole interval
+lies below zero, **not confirmed** otherwise. 4 of 5 and -0.10 were written before the first run. 4 of 5, not 5:
+the calibration of R2 showed that a change of letter case and punctuation alone moves one of the 5 passages for
+most questions, and OCR changes at least as much as that.
+
+**The error rate of OCR.** Next to the relation, the character error rate (CER) of the text OCR read against the
+text the text version gave, per page and over the document, with its worst page
+([METRICS.md](METRICS.md#character-error-rate-of-ocr)). Every page is also uploaded alone, as text and as a scan,
+because the app cuts a document into passages that cross pages. A page OCR read nothing on stays in the count, with
+all its characters missing. No target is set: the number says how far OCR changed the text the relation sees.
+
+**The run refuses** a text version that needed OCR, a scan with a page that was read from a text layer (either way
+it would not compare a text layer with OCR), and, for the notes, a text version whose stored text does not read
+back exactly as written: the text of an upload is read back from its stored passages, and an error of that
+read-back must never count as an error of OCR.
+
+**What it catches.** OCR that misreads enough of a page to move its passages away from the questions about it; a
+scan whose pages are stored with other page numbers than the text version, so the answer page is no longer found;
+OCR text cut into passages differently enough to change what the model is given; an answer step that treats
+passages read by OCR otherwise than typed ones.
+
+```powershell
+# from the repository root: the LLM proxy records new calls (the notes' answers and judge calls)
+$env:EVAL_PROXY_MODE = "record"
+docker compose -f compose.yaml -f evaluation-harness/compose.proxy.yaml up -d --wait
+# from evaluation-harness/
+poetry run python -m evalharness.evaluation.scan_run datasets/lumen_moths/scan_notes_v1.toml
+poetry run python -m evalharness.evaluation.scan_run datasets/istqb_ctfl/scan_pages_v1.toml
+```
+
+### Results, 2026-12-05
+
+App code of commit `53e75f1` (OCRmyPDF 17.14.2, Tesseract 5.5.0); answer model `openai/gpt-5.4-mini`; judge
+`anthropic/claude-haiku-5-5`, rubric `answer_v2`. Report: [reports/scan-relation-2026-12.md](reports/scan-relation-2026-12.md).
+
+| Document | CER, document (worst page) | Answer found: control → scan, change (95 % interval) | First 5 kept: control → scan, change | Answer verdicts kept: control → scan, change |
+|---|---|---|---|---|
+| invented notes, 5 pages, 20 questions | 0.0015 (0.0048) | 15 → 15 of 20, 0.00: **holds** | 20 → 20 of 20, 0.00: **holds** | 20 → 19 of 20, -0.05 (-0.25 to 0.00): **not confirmed** |
+| syllabus pages 39-48, 24 questions (local) | 0.0594 (0.1575) | 5 → 6 of 24, +0.04 (0.00 to +0.21): **holds** | 24 → 23 of 24, -0.04 (-0.21 to 0.00): **not confirmed** | not run |
+
+- No page was unreadable; every page of both scans went through OCR.
+- Notes: OCR changed 9 characters of 6037: a space lost twice ("hall is" read "hallis", "Hill is" "Hillis"), the
+  word "I" read as `|` five times, a straight apostrophe read as a curly one twice. Search did not move: the same answers found, all
+  five first passages kept for 19 questions and four for one.
+- Notes, answers: one question changed one result with the scan (N06, `supported`). Its answer page was read
+  without any error. The scan's answer worded the rule a little differently and called the notes "the handbook";
+  the judge counted that against it, while the control's answer also said "the handbook" and passed. The change
+  is the variation of the app's model and the judge, not of OCR, but 20 questions cannot rule out a drop of 0.10.
+- Syllabus: most of the error rate is page layout, not misread letters. The text layer gives the page header and
+  footer at the start of the page, OCR reads the footer at the bottom, so the same 90 characters count as removed
+  and added: about 175 errors on every page. Misread characters: bullets `•` read as `e`, `≤` as `<`, `…` as
+  `...`, `–` as `—`, `Forgács` as `Forgacs`, `likelihood` as `likelinood`, table rules as `|`, the logo as `——_`.
+  Page 9, the worst, holds a table.
+- Syllabus, search: the upload repeats pages the course itself holds, so the course's own passages take most of
+  the first five places; the upload's answer page is found for only 5 or 6 of 24 questions in every version. One
+  question (QA-63) kept 3 of its 5 first passages with the scan, the others 4 or 5; with one change in 24 the
+  interval of the change reaches -0.21, so the relation is not confirmed.
+- Paid: USD 0.059 (60 answers of the app's model and 60 judge calls, all new). A repeated command costs nothing:
+  every call is in `cassettes/`.
+
+**Limits.** The scans are drawn by a program: straight, clean black on white, no skew, stains or compression. A
+photographed or worn page reads worse, so these numbers are the best case of OCR, not a typical one. One document
+of each kind; the notes have plain lines without tables or columns. Pages are measured one by one, as the app's
+OCR reads them one by one too.

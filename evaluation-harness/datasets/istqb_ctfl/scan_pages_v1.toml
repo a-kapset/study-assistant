@@ -1,0 +1,15 @@
+# Ten pages of the first course's syllabus, uploaded as a text PDF and as a scan of the same pages
+# (python -m evalharness.evaluation.scan_run <this file>).
+# The pages are cut from the course's source file on this machine and never stored in the repository. The questions
+# are the answerable questions of the Q&A set whose answer section lies on these pages. Pages 39-48 were chosen
+# because they hold the answer sections of more questions of the set than any other ten pages in a row (24).
+# The answers are not asked for: the judged part is run on the invented notes only. Written before the first run.
+# Paths are relative to evaluation-harness/.
+
+version = "scan_pages_v1"
+course_id = "istqb_ctfl"
+
+[source]
+file = "ctfl_syllabus_v4.0.1.pdf"
+pages = [39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
+qa_set = "datasets/istqb_ctfl/qa_v1.toml"
