@@ -6,14 +6,15 @@ provider is a change of configuration only.
 """
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 
 import httpx2
 import openai
+from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI
-from langchain_openai.chat_models.base import OpenAIRefusalError
 
 from study_assistant.settings import Settings
 
@@ -101,8 +102,9 @@ def build_chat_model(model_ref: str, settings: Settings, http_client: httpx2.Asy
     return builder(model, settings, http_client)
 
 
-async def ainvoke[Input, Output](runnable: Runnable[Input, Output], value: Input) -> Output:
-    """Call a chat model, or a runnable built on one, and turn a provider's failure into an ``LlmError``.
+@contextmanager
+def provider_errors() -> Generator[None]:
+    """Turn a provider's failure inside the block into an ``LlmError``; every way of calling a model goes through it.
 
     No connection or no answer in time raises ``LlmUnavailableError`` with the error's type; an error status from
     the provider raises ``LlmRequestError``; a successful status with a body that is not valid JSON, or not the
@@ -110,7 +112,7 @@ async def ainvoke[Input, Output](runnable: Runnable[Input, Output], value: Input
     ``LlmRefusedError``. The provider's own exception stays attached as the cause.
     """
     try:
-        return await runnable.ainvoke(value)
+        yield
     except openai.APIConnectionError as error:
         # Also covers a timeout, which the library reports as a subclass of the connection error.
         raise LlmUnavailableError(type(error).__name__) from error
@@ -120,5 +122,11 @@ async def ainvoke[Input, Output](runnable: Runnable[Input, Output], value: Input
     # would otherwise leave the app as an unhandled error.
     except (json.JSONDecodeError, openai.APIResponseValidationError) as error:
         raise LlmUnreadableReplyError from error
-    except OpenAIRefusalError as error:
+    except ModelRefusalError as error:
         raise LlmRefusedError from error
+
+
+async def ainvoke[Input, Output](runnable: Runnable[Input, Output], value: Input) -> Output:
+    """Call a chat model, or a runnable built on one; a provider's failure raises an ``LlmError``."""
+    with provider_errors():
+        return await runnable.ainvoke(value)

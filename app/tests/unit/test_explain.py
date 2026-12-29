@@ -27,7 +27,7 @@ from study_assistant.llm.providers import LlmError, LlmRefusedError, build_chat_
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import CoursesSettings, SearchSettings, Settings
 
-from .conftest import FakeSearchStore, responses_api_reply, scored_passages
+from .conftest import FakeGlossaryStore, FakeSearchStore, responses_api_reply, scored_passages
 from .test_exams_api import SESSIONS, _course_root
 
 if TYPE_CHECKING:
@@ -349,6 +349,7 @@ class Api:
             chat_model=model,
             exam_store=exams,
             learner_store=learners,
+            glossary_store=FakeGlossaryStore(),
         )
         self.client = TestClient(app)
         admin = {"X-Admin-Key": settings.admin.api_key.get_secret_value()}

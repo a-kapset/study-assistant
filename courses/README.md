@@ -63,6 +63,7 @@ with a drawing and no text. Only ASCII text, because the PDF uses a built-in fon
 |---|---|
 | `lumen_moths/lumen_moths.pdf` | The handbook: 6 chapters, 30 sections, 12 of them split into subsections, 90 learning objectives with knowledge levels listed at the start of each chapter. |
 | `lumen_moths/lumen_moths_bank.jsonl` | 106 multiple-choice questions in the common bank format (four of them with two keys); each names its learning objective, and so its answer section. |
+| `lumen_moths/lumen_moths_glossary.jsonl` | 24 terms of the handbook with their definitions, some with synonyms. |
 
 The text and the questions were written once by a language model and are kept as they are; they are not
 rebuilt. The questions paraphrase the text instead of copying it, so a search cannot find a passage just by
@@ -122,6 +123,27 @@ poetry -C app run python ../courses/istqb_ctfl/tools/convert_sample_exams.py C:/
 The check catches a misread key table, but not a misread question text (for example, the second line of a long option
 moved into the question). After a new conversion, compare a few questions with long options against the PDF. Figures
 are not in the text: a question built on a diagram keeps only its words.
+
+## Glossaries
+
+A course's terms are a source with the role `glossary`. They are not cut into chunks: ingestion stores them apart, and
+the tutor looks a term up by its name. The file is JSON Lines, one term per line:
+
+| Field | Meaning |
+|---|---|
+| `term` | The name of the term. |
+| `synonyms` | Optional: other names of the same term, e.g. its plural. |
+| `definition` | What the term means. |
+
+A name is matched as a whole, in any letter case. Two terms of a course that share a name, and a line that cannot be
+read, make the whole ingestion stop with the place of the fault.
+
+`istqb_ctfl/tools/extract_glossary.py` builds the first course's file from the glossary footnotes of a book on this
+machine. The file stays local, like the book, and must exist before the course is ingested:
+
+```powershell
+poetry -C app run python ../courses/istqb_ctfl/tools/extract_glossary.py C:/materials/istqb/book.pdf C:/materials/istqb/glossary.jsonl
+```
 
 ## Adding and enabling a course
 

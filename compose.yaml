@@ -168,6 +168,8 @@ services:
       APP_SEARCH__STRATEGY: ${APP_SEARCH__STRATEGY:?set APP_SEARCH__STRATEGY in .env, see .env.example}
       APP_SEARCH__RERANK: ${APP_SEARCH__RERANK:?set APP_SEARCH__RERANK in .env, see .env.example}
       APP_ASK__MODE: ${APP_ASK__MODE:?set APP_ASK__MODE in .env, see .env.example}
+      # The most model calls one message to the tutor may take.
+      APP_CHAT__MAX_MODEL_CALLS: ${APP_CHAT__MAX_MODEL_CALLS:?set APP_CHAT__MAX_MODEL_CALLS in .env, see .env.example}
       # The limits of one file a learner uploads.
       APP_UPLOADS__MAX_BYTES: ${APP_UPLOADS__MAX_BYTES:?set APP_UPLOADS__MAX_BYTES in .env, see .env.example}
       APP_UPLOADS__MAX_PAGES: ${APP_UPLOADS__MAX_PAGES:?set APP_UPLOADS__MAX_PAGES in .env, see .env.example}
@@ -189,6 +191,8 @@ services:
       APP_RERANK__TIMEOUT_SECONDS: ${APP_RERANK__TIMEOUT_SECONDS:?set APP_RERANK__TIMEOUT_SECONDS in .env, see .env.example}
       # The model that answers questions, and how the app reaches its provider.
       APP_LLM__ANSWER: ${APP_LLM__ANSWER:?set APP_LLM__ANSWER in .env, see .env.example}
+      # The model of the tutor.
+      APP_LLM__CHAT: ${APP_LLM__CHAT:?set APP_LLM__CHAT in .env, see .env.example}
       APP_OPENAI__API_KEY: ${APP_OPENAI__API_KEY:?set APP_OPENAI__API_KEY in .env, see .env.example}
       APP_OPENAI__BASE_URL: ${APP_OPENAI__BASE_URL:?set APP_OPENAI__BASE_URL in .env, see .env.example}
       APP_OPENAI__TIMEOUT_SECONDS: ${APP_OPENAI__TIMEOUT_SECONDS:?set APP_OPENAI__TIMEOUT_SECONDS in .env, see .env.example}

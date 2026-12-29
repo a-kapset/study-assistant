@@ -229,6 +229,8 @@ class LlmSettings(BaseModel):
 
     # The model that writes the answers to learners' questions, e.g. "openai/gpt-5.4-mini".
     answer: str = Field(pattern=MODEL_REF_PATTERN)
+    # The model of the tutor, which chooses its tools itself; it must support tool calls and structured replies.
+    chat: str = Field(pattern=MODEL_REF_PATTERN)
 
 
 class OpenAISettings(BaseModel):
@@ -255,6 +257,17 @@ class AskSettings(BaseModel):
     # close enough it is not called at all. "ungrounded": the model answers from what it knows, without a search;
     # kept as the comparison that shows how much the passages add.
     mode: Literal["grounded", "ungrounded"] = "grounded"
+
+
+class ChatSettings(BaseModel):
+    """How the tutor behind the chat endpoint works; set as APP_CHAT__<FIELD>."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # The most model calls one message may take. Each round of tool calls takes one, and the reply takes one more,
+    # so 2 is the least that lets the tutor use a tool. It bounds the cost and the time of a request whose model
+    # keeps calling tools.
+    max_model_calls: int = Field(default=5, ge=2, le=20)
 
 
 class UploadSettings(BaseModel):
@@ -412,6 +425,9 @@ class Settings(BaseSettings):
 
     # APP_ASK__*: how questions are answered.
     ask: AskSettings = Field(default_factory=AskSettings)
+
+    # APP_CHAT__*: how the tutor works.
+    chat: ChatSettings = Field(default_factory=ChatSettings)
 
     # APP_UPLOADS__*: the limits of one uploaded file.
     uploads: UploadSettings = Field(default_factory=UploadSettings)

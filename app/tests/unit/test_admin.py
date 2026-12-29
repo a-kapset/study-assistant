@@ -10,6 +10,8 @@ from study_assistant.embed.remote import EmbeddingServiceRequestError, Embedding
 from study_assistant.ingest.service import CourseIngestor, IngestConflictError, IngestReport
 from study_assistant.settings import CoursesSettings, Settings
 
+from .conftest import FakeGlossaryStore
+
 if TYPE_CHECKING:
     from .conftest import FakeCorpusStore, FakeDatabase, FakeEmbedder, FakeExamStore
 
@@ -27,10 +29,17 @@ def _client(
     exam_store: FakeExamStore | None = None,
 ) -> TestClient:
     """A client for an app serving the demo course, with sources read from ``source_dir``; question banks go to
-    ``exam_store``, which only a test of a successful ingestion needs."""
+    ``exam_store``, which only a test of a successful ingestion needs, and glossaries to a fake store."""
     courses = CoursesSettings(manifest_dir=REPO_COURSES, source_dir=source_dir, enabled=("demo",))
     return TestClient(
-        build_app(settings.model_copy(update={"courses": courses}), db, store, embedder, exam_store=exam_store)
+        build_app(
+            settings.model_copy(update={"courses": courses}),
+            db,
+            store,
+            embedder,
+            exam_store=exam_store,
+            glossary_store=FakeGlossaryStore(),
+        )
     )
 
 
@@ -88,8 +97,8 @@ def test_ingest_answers_with_the_report(
     fake_embedder: FakeEmbedder,
     fake_exam_store: FakeExamStore,
 ) -> None:
-    """Guards the contract: per-file outcomes, removed files, the stored counts and vectors, and the size of the
-    question bank (none for the demo course), nothing else."""
+    """Guards the contract: per-file outcomes, removed files, the stored counts and vectors, and the sizes of the
+    question bank and the glossary (none for the demo course), nothing else."""
     with _client(settings, fake_db, fake_store, fake_embedder, exam_store=fake_exam_store) as client:
         response = client.post(INGEST_DEMO, headers=_key(settings))
 
@@ -102,6 +111,7 @@ def test_ingest_answers_with_the_report(
         "embedding_space": fake_embedder.space.id,
         "vectors": 12,
         "question_bank_items": 0,
+        "glossary_terms": 0,
     }
 
 

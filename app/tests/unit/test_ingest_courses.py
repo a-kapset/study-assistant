@@ -35,6 +35,7 @@ def _report(course_id: str) -> dict[str, object]:
         embedding_space="test_space",
         vectors=12,
         question_bank_items=0,
+        glossary_terms=0,
     ).model_dump(mode="json")
 
 

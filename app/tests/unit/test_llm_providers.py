@@ -62,7 +62,7 @@ def test_unknown_provider_stops_startup_naming_the_known_ones(settings: Settings
     Catches a factory that falls back to some provider for a name it does not know: the app would start and send
     every question to a model nobody chose.
     """
-    configured = settings.model_copy(update={"llm": LlmSettings(answer="mistral/large")})
+    configured = settings.model_copy(update={"llm": LlmSettings(answer="mistral/large", chat="openai/gpt-5.4-mini")})
 
     with pytest.raises(UnknownProviderError) as error:
         build_app(configured, fake_db)

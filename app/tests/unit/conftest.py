@@ -1,14 +1,18 @@
 """Shared unit-test setup: settings that do not depend on the shell, a database the tests can switch off,
 an embedder and a reranker that need no server, a chat model that needs no provider, and an in-memory corpus store."""
 
+import json
 import zlib
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
+from typing import Any
 from uuid import UUID, uuid4
 
+import httpx2
 import pypdfium2
 import pytest
+import structlog
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage
@@ -21,7 +25,10 @@ from study_assistant.embed.base import EmbeddingSpace
 from study_assistant.embed.remote import EmbeddingServiceUnavailableError
 from study_assistant.exams.bank import BankItem
 from study_assistant.exams.service import ObjectiveCount, SessionState, StoredAnswer, StoredItem, StoredOption
+from study_assistant.glossary.repository import FoundTerm
+from study_assistant.glossary.terms import GlossaryTerm, name_key
 from study_assistant.ingest.service import CorpusCounts, PreparedDocument, StoredCourse
+from study_assistant.llm.providers import build_chat_model
 from study_assistant.retrieval.repository import Coverage, Fused, HybridQuery, Passage
 from study_assistant.retrieval.rerank import RerankServiceUnavailableError
 from study_assistant.settings import (
@@ -56,8 +63,9 @@ RERANK = RerankSettings(
     revision="233902d25c440f23af6f7d6e94d2946bac0bee0a",
     url=HttpUrl("http://reranker.invalid"),
 )
-# A valid answer model and an address nothing listens on; unit tests reach the provider only through a mock transport.
-LLM = LlmSettings(answer="openai/gpt-5.4-mini")
+# A valid model for each role and an address nothing listens on; unit tests reach the provider only through a mock
+# transport.
+LLM = LlmSettings(answer="openai/gpt-5.4-mini", chat="openai/gpt-5.4-mini")
 OPENAI = OpenAISettings(api_key=SecretStr("unit-test-openai-key"), base_url=HttpUrl("http://llm.invalid/v1"))
 
 
@@ -214,7 +222,8 @@ def responses_api_reply(content: list[dict[str, object]]) -> dict[str, object]:
     e.g. ``[{"type": "output_text", "text": "...", "annotations": []}]`` or ``[{"type": "refusal", "refusal": "..."}]``.
     """
     return {
-        "id": "resp_unit",
+        # Unique, as the provider makes it: an agent keeps its messages by id, and an equal id replaces a message.
+        "id": f"resp_{uuid4().hex}",
         "object": "response",
         "created_at": 0,
         "status": "completed",
@@ -233,6 +242,60 @@ def responses_api_reply(content: list[dict[str, object]]) -> dict[str, object]:
             "output_tokens_details": {"reasoning_tokens": 0},
         },
     }
+
+
+def tool_calls_reply(*calls: tuple[str, dict[str, object]]) -> dict[str, object]:
+    """Return the body the OpenAI Responses API sends back when the model asks for these tool calls, each given as
+    (tool name, arguments)."""
+    body = responses_api_reply([])
+    body["output"] = [
+        {
+            "type": "function_call",
+            "id": f"fc_{uuid4().hex}",
+            "call_id": f"call_{uuid4().hex}",
+            "name": name,
+            "arguments": json.dumps(arguments),
+            "status": "completed",
+        }
+        for name, arguments in calls
+    ]
+    return body
+
+
+def json_reply(reply: dict[str, object]) -> dict[str, object]:
+    """Return the body of a structured reply: one message whose text is ``reply`` as JSON."""
+    return responses_api_reply([{"type": "output_text", "text": json.dumps(reply), "annotations": []}])
+
+
+# One answer of a scripted provider: a ready body, or a function that makes it from the request it answers.
+type ScriptStep = dict[str, object] | Callable[[dict[str, Any]], dict[str, object]]
+
+
+class ScriptedProvider:
+    """Answers the calls of an agent's run with a script, one step per call, the way the OpenAI Responses API does,
+    and keeps the body of every request. When the script is over, its last step is repeated."""
+
+    def __init__(self, *steps: ScriptStep) -> None:
+        """Keep the script; no request has come yet."""
+        self.steps = steps
+        self.requests: list[dict[str, Any]] = []
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        """Keep the request and answer it with the step of its place."""
+        body = json.loads(request.content)
+        self.requests.append(body)
+        step = self.steps[min(len(self.requests), len(self.steps)) - 1]
+        return httpx2.Response(200, json=step(body) if callable(step) else step)
+
+    def model(self, settings: Settings) -> BaseChatModel:
+        """Return the app's real chat model, whose calls this provider answers instead of the network."""
+        client = httpx2.AsyncClient(transport=httpx2.MockTransport(self.handle))
+        return build_chat_model(settings.llm.chat, settings, client)
+
+
+def tool_outputs(request: dict[str, Any]) -> list[str]:
+    """Return the text of every tool result the model is shown in this request, in the order shown."""
+    return [item["output"] for item in request["input"] if item.get("type") == "function_call_output"]
 
 
 class FakeChatModel(BaseChatModel):
@@ -598,6 +661,40 @@ class FakeExamStore:
         return [ObjectiveCount(objective_id, *counts[objective_id]) for objective_id in sorted(counts)]
 
 
+class FakeGlossaryStore:
+    """Stands in for the glossary table: each course's terms, found by any of their names as the real store does."""
+
+    def __init__(self) -> None:
+        """Start without any course."""
+        self.terms: dict[str, tuple[GlossaryTerm, ...]] = {}
+
+    async def replace_terms(self, course_id: str, terms: Sequence[GlossaryTerm]) -> int:
+        """Keep ``terms`` as the whole glossary of the course."""
+        self.terms[course_id] = tuple(terms)
+        return len(terms)
+
+    async def find(self, course_id: str, name: str) -> FoundTerm | None:
+        """Return the course's term that has this name."""
+        for term in self.terms.get(course_id, ()):
+            if name_key(name) in term.names:
+                return FoundTerm(
+                    term_id=term.names[0], term=term.term, definition=term.definition, source_file=term.source_file
+                )
+        return None
+
+
+@pytest.fixture(autouse=True)
+def fresh_logging() -> Generator[None]:
+    """Forget the logging configuration after each test.
+
+    Building the app points the process-wide logger at the output pytest captures for that one test. Without the
+    reset, a later test that logs without building the app would write to that closed output and fail, or pass,
+    depending on the order of the tests.
+    """
+    yield
+    structlog.reset_defaults()
+
+
 @pytest.fixture
 def settings() -> Settings:
     """Valid settings with a placeholder password; explicit values win over any APP_* variables in the shell."""
@@ -652,6 +749,12 @@ def anyio_backend() -> str:
 def fake_exam_store() -> FakeExamStore:
     """A fresh, empty store of banks, sessions and answers for one test."""
     return FakeExamStore()
+
+
+@pytest.fixture
+def fake_glossary_store() -> FakeGlossaryStore:
+    """A fresh glossary store without any course for one test."""
+    return FakeGlossaryStore()
 
 
 @pytest.fixture

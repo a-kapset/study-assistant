@@ -169,10 +169,10 @@ def valid_citations(numbers: Sequence[int], shown: int) -> tuple[list[int], int]
 def _cite(numbers: Sequence[int], hits: Sequence[SearchHit]) -> tuple[list[Citation], int]:
     """Turn the passage numbers the model cited into citations and count the numbers that name no passage."""
     cited, invalid = valid_citations(numbers, len(hits))
-    return [_citation(hits[number - 1]) for number in cited], invalid
+    return [citation_of(hits[number - 1]) for number in cited], invalid
 
 
-def _citation(hit: SearchHit) -> Citation:
+def citation_of(hit: SearchHit) -> Citation:
     """Return where the learner can read the passage of ``hit``."""
     return Citation(
         chunk_id=hit.chunk_id,

@@ -37,9 +37,6 @@ from study_assistant.ingest.normalize import normalize_document
 from study_assistant.ingest.parser import ParsedDocument, ParserVersion, SourceParseError, parse_pdf
 from study_assistant.ingest.structure import CourseStructureError, DocumentStructure, extract_structure
 
-# Roles whose files are course text; a question bank has its own format and is loaded elsewhere.
-_TEXT_ROLES = frozenset({"material", "glossary"})
-
 # What happened to a document listed in the manifest.
 type DocumentOutcome = Literal["added", "replaced", "unchanged", "embedded"]
 
@@ -265,11 +262,12 @@ def plan(prepared: Sequence[PreparedDocument], stored: StoredCourse) -> IngestPl
 
 
 def prepare_course(manifest: CourseManifest, course_dir: Path, size: ChunkSize) -> tuple[PreparedDocument, ...]:
-    """Read, structure and chunk every text source of a course; the first source that fails stops it."""
+    """Read, structure and chunk every text source of a course; the first source that fails stops it.
+
+    Glossaries and question banks have formats of their own and are loaded elsewhere.
+    """
     return tuple(
-        prepare_document(manifest, source, course_dir, size)
-        for source in manifest.sources
-        if source.role in _TEXT_ROLES
+        prepare_document(manifest, source, course_dir, size) for source in manifest.sources if source.role == "material"
     )
 
 

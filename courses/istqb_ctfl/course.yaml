@@ -58,6 +58,11 @@ sources:
     pages: [[36, 79], [85, 139], [143, 174], [179, 246], [260, 304], [315, 317]]
     # The teaching sections only; a chapter's first pages hold its keywords and objectives.
     content_sections: '[1-6](\.\d+)+'
+  # Written by tools/extract_glossary.py from the footnotes of a testing book that quote the ISTQB Glossary; stays on
+  # this machine. Supplementary: the edition of the quoted glossary is not known, and the syllabus decides.
+  - file: glossary.jsonl
+    role: glossary
+    authority: supplementary
   # Written by tools/convert_sample_exams.py from the four sample exam sets (questions and answers PDFs);
   # stays on this machine like the other sources.
   - file: sample_exams_bank.jsonl

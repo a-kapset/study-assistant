@@ -549,7 +549,7 @@ answer to whatever question is shown. On a failure Hypothesis prints the shortes
 
 `tests/api/test_contract.py` makes one test per operation of the app's `/openapi.json` with Schemathesis:
 generated requests, valid and deliberately invalid, each answer checked against the declared statuses and
-body shapes, and never a server error. It leaves out `POST /v1/ask` (calls the answer model), the ingestion
+body shapes, and never a server error. It leaves out `POST /v1/ask` and `POST /v1/chat` (call a model), the ingestion
 endpoint (rewrites a stored corpus) and `POST /v1/admin/learners` (leaves a learner behind), and fails at once
 if one of them is generated anyway. It takes about 20 seconds.
 

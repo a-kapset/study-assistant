@@ -17,6 +17,8 @@ from study_assistant.embed.remote import EmbeddingServiceRequestError, Embedding
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
 from study_assistant.exams.loader import QuestionBankError, read_course_bank
 from study_assistant.exams.service import ExamService
+from study_assistant.glossary.repository import GlossaryStore
+from study_assistant.glossary.terms import GlossaryError, read_course_glossary
 from study_assistant.ingest.service import CourseIngestor, IngestConflictError, IngestError, IngestReport
 from study_assistant.learners.service import Learners
 
@@ -24,9 +26,11 @@ ADMIN_KEY_HEADER = "X-Admin-Key"
 
 
 class CourseIngestReport(IngestReport):
-    """The result of ingesting one course: its corpus, and how many questions its bank now offers to sessions."""
+    """The result of ingesting one course: its corpus, how many questions its bank now offers to sessions, and how
+    many terms its glossary holds."""
 
     question_bank_items: int
+    glossary_terms: int
 
 
 class LearnerRegistered(BaseModel):
@@ -41,13 +45,15 @@ def admin_router(
     courses: Mapping[str, CourseManifest],
     ingestor: CourseIngestor,
     exams: ExamService,
+    glossary: GlossaryStore,
     learners: Learners,
     source_dir: Path,
     api_key: SecretStr,
 ) -> APIRouter:
     """Build the router for the admin endpoints; every one of them needs the admin key.
 
-    Question banks are read from the course folders under ``source_dir``, like the other course sources.
+    Question banks and glossaries are read from the course folders under ``source_dir``, like the other course
+    sources.
     """
     expected = api_key.get_secret_value().encode("utf-8")
     log: structlog.typing.FilteringBoundLogger = structlog.get_logger(__name__)
@@ -73,12 +79,13 @@ def admin_router(
         },
     )
     async def ingest_course(course_id: str, request: Request) -> CourseIngestReport | JSONResponse:
-        """Bring the stored corpus and question bank of a course in line with its source files; repeating it
-        changes nothing.
+        """Bring the stored corpus, question bank and glossary of a course in line with its source files;
+        repeating it changes nothing.
 
-        Every failure leaves the stored data as it was: a source or a bank file that cannot be read is a 422,
+        Every failure leaves the stored data as it was: a source, bank or glossary file that cannot be read is a 422,
         another ingestion of the course that changed it meanwhile a 409, an embedding server that answers with an
-        error a 502, and one that cannot be reached a 503. The bank is read and checked before anything is written.
+        error a 502, and one that cannot be reached a 503. The bank and the glossary are checked before anything
+        is written.
         """
         manifest = courses.get(course_id)
         if manifest is None:
@@ -87,6 +94,10 @@ def admin_router(
             bank = await asyncio.to_thread(read_course_bank, manifest, source_dir / manifest.id)
         except QuestionBankError as exc:
             return _failed(request, course_id, 422, "question_bank_invalid", str(exc))
+        try:
+            terms = await asyncio.to_thread(read_course_glossary, manifest, source_dir / manifest.id)
+        except GlossaryError as exc:
+            return _failed(request, course_id, 422, "glossary_invalid", str(exc))
         try:
             report = await ingestor.ingest(manifest)
         except IngestError as exc:
@@ -98,8 +109,9 @@ def admin_router(
         except EmbeddingServiceUnavailableError as exc:
             message = f"the embedding server could not be reached ({exc})"
             return _failed(request, course_id, 503, "embedding_unavailable", message)
-        # After the corpus: the course's row, which the bank's rows point at, exists from the first ingestion on.
+        # After the corpus: the course's row, which the rows of both point at, exists from the first ingestion on.
         question_bank_items = await exams.load_bank(course_id, bank)
+        glossary_terms = await glossary.replace_terms(course_id, terms)
         log.info(
             "ingest_done",
             course_id=course_id,
@@ -109,8 +121,11 @@ def admin_router(
             embedding_space=report.embedding_space,
             vectors=report.vectors,
             question_bank_items=question_bank_items,
+            glossary_terms=glossary_terms,
         )
-        return CourseIngestReport(**report.model_dump(), question_bank_items=question_bank_items)
+        return CourseIngestReport(
+            **report.model_dump(), question_bank_items=question_bank_items, glossary_terms=glossary_terms
+        )
 
     @router.post("/learners", status_code=201, responses={401: {"model": ErrorEnvelope}})
     async def register_learner() -> LearnerRegistered:

@@ -15,6 +15,8 @@ from fastapi.testclient import TestClient
 from study_assistant.composition import build_app
 from study_assistant.settings import CoursesSettings, Settings
 
+from .conftest import FakeGlossaryStore
+
 if TYPE_CHECKING:
     from .conftest import FakeCorpusStore, FakeDatabase, FakeEmbedder, FakeExamStore, FakeLearnerStore
 
@@ -77,6 +79,7 @@ class Stack:
             embedder,
             exam_store=exams,
             learner_store=learners,
+            glossary_store=FakeGlossaryStore(),
         )
         self.client = TestClient(app)
         self.admin = {"X-Admin-Key": settings.admin.api_key.get_secret_value()}

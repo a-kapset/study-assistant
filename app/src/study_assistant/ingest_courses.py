@@ -58,6 +58,7 @@ def ingest_course(client: httpx2.Client, course_id: str, log: structlog.typing.F
         removed=report["removed"],
         vectors=report["vectors"],
         question_bank_items=report["question_bank_items"],
+        glossary_terms=report["glossary_terms"],
     )
     return True
 

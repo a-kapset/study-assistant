@@ -70,7 +70,7 @@ def client() -> Iterator[TestClient]:
             url=HttpUrl("http://reranker.invalid"),
         ),
         # Nor is the model provider called: no test here asks a question.
-        llm=LlmSettings(answer="openai/gpt-5.4-mini"),
+        llm=LlmSettings(answer="openai/gpt-5.4-mini", chat="openai/gpt-5.4-mini"),
         openai=OpenAISettings(
             api_key=SecretStr("integration-test-openai-key"), base_url=HttpUrl("http://llm.invalid/v1")
         ),

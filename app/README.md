@@ -74,6 +74,13 @@ app/
 │   │   ├── models.py       # the answer: text, declined or not, citations with section, file and pages, invalid citations count
 │   │   ├── prompts.py      # instructions of both modes and the numbered, escaped passages block
 │   │   └── service.py      # answers in the configured mode: search, decline without a model call, structured reply, citations
+│   ├── glossary/           # a course's terms
+│   │   ├── terms.py        # the term file (one term per JSON line) and its reader; the form names are compared in
+│   │   └── repository.py   # the glossary table: replace a course's terms, find one by its name or synonym
+│   ├── tutor/              # the tutor: an agent that chooses its own tools
+│   │   ├── prompts.py      # its instructions, the descriptions of its tools, the texts of their results
+│   │   ├── tools.py        # course search and term lookup for the course and learner of the request; one record and one span per call
+│   │   └── service.py      # one agent per course, the limit of model calls, the reply with its citations
 │   ├── explain/            # explanations of wrongly answered practice questions
 │   │   ├── prompts.py      # the instructions, the escaped question block (stem, options, key, selection) and the search query
 │   │   └── service.py      # searches the course for the question, declines without a model call, structured reply, the passages shown
@@ -95,10 +102,11 @@ app/
 │       ├── courses.py
 │       ├── search.py       # POST /v1/search
 │       ├── ask.py          # POST /v1/ask
+│       ├── chat.py         # POST /v1/chat
 │       ├── auth.py         # the learner behind a request, from its "Authorization: Bearer" key; required or optional
 │       ├── uploads.py      # a learner's uploads: add, list, read, delete
 │       ├── exams.py        # practice sessions and progress, for the learner whose key the request carries
-│       ├── admin.py        # endpoints behind the admin key: course ingestion (corpus and question bank), registering a learner
+│       ├── admin.py        # endpoints behind the admin key: course ingestion (corpus, glossary and question bank), registering a learner
 │       └── config.py
 ├── tools/
 │   └── make_embedder_reference.py  # makes the reference vectors, in a throwaway container (see "Reference vectors")
@@ -404,8 +412,11 @@ Ingesting the same files twice therefore changes nothing, and chunk ids stay the
 happened to each file, the counts read back from the database, the embedding space and the number of the
 course's chunks with a vector in it. Two ingestions of one course run one
 after the other. Chunk length and overlap are settings (`APP_INGEST__CHUNK_SIZE`, `APP_INGEST__CHUNK_OVERLAP`);
-changing them rebuilds every document on the next ingestion. Only PDF sources are ingested so far; question
-banks are not chunked.
+changing them rebuilds every document on the next ingestion. Only PDF sources are chunked; question
+banks and glossaries are not. A glossary file (role `glossary`, format in [courses/README.md](../courses/README.md))
+goes into its own table, where a term is found by its whole name or a synonym in any letter case. Every ingestion
+replaces the course's terms and reports their number as `glossary_terms`; a file that cannot be used is a 422
+`glossary_invalid` with nothing written.
 
 ## Practice exams
 
@@ -547,6 +558,39 @@ call to the provider.
 curl.exe -X POST -H "Content-Type: application/json" --data-binary "@ask.json" http://127.0.0.1:8000/v1/ask
 ```
 
+## Chat
+
+`POST /v1/chat` with `course_id` and `message` returns the reply of a tutor, an agent that decides itself whether to
+use its tools. It answers one message and remembers no earlier one:
+
+```json
+{"reply": "...", "citations": [{"chunk_id": "...", "section_id": "1.2", "source_file": "rules.pdf",
+                                "page_start": 3, "page_end": 4, "origin": "course"}],
+ "invalid_citations": 0,
+ "terms": [{"term_id": "...", "term": "...", "definition": "...", "source_file": "glossary.jsonl"}],
+ "tool_calls": [{"tool": "search_course_materials", "status": "ok"}]}
+```
+
+| Tool | What it does |
+|---|---|
+| `search_course_materials` | Searches as `/v1/search` does with its default settings; with a learner's key also in that learner's uploads |
+| `look_up_term` | Finds a term of the course's glossary by its whole name or a synonym; offered only for a course whose manifest lists a glossary |
+
+The model gives a tool only the words to look for. The course and the learner come from the request, so nothing in a
+message or in a tool call can reach another course or another learner's files.
+
+Every call has a status: `ok`, `empty` (it worked and found nothing), `degraded` (a server of the search was down) or
+`error` (it failed or was called wrongly). The model is told which of them happened, and a failed tool does not fail
+the request. Passages found while the embedding server is down are not shown to the model, as in "Ask".
+
+Passages are numbered across the whole request, by the order in which the model asked for the searches, and the reply
+cites these numbers. A number no tool call returned is left out and counted in `invalid_citations`. `terms` holds the
+glossary entries that were looked up, word for word.
+
+The tutor's model is set in `APP_LLM__CHAT`. `APP_CHAT__MAX_MODEL_CALLS` limits the model calls of one message; a
+tutor that reaches the limit is a 502 `step_limit_reached`, never a reply. Failures of the model provider answer as
+in "Ask". A message costs at least one paid call, and one more for every round of tool calls.
+
 ## Uploads
 
 A learner can add their own PDF files to a course. The passages of an upload are used only by that learner's
@@ -609,7 +653,8 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
 | `GET` | `/v1/courses/{course_id}` | One course, its stored `corpus` counts (documents, sections, learning objectives, chunks), the configured `embedding_space` and the number of the course's `vectors` in it (0 after a change of model until the next ingestion); 404 for a course not served |
 | `POST` | `/v1/search` | The passages of a course closest to a question: `status` (`ok` / `empty` / `degraded`) and `degraded_reason`, `hits` with score, rank and `origin` (`course` / `upload`), with a learner's key also from that learner's uploads (401 for a key of no learner), the `strategy`, `reranked`, `k`, `min_score` and `embedding_space` used; 404 for a course not served, 409 for a course not fully embedded, 502 when the embedding or rerank server answers with an error (see "Search") |
 | `POST` | `/v1/ask` | An answer to a question about a course: `answer`, `abstain_reason`, `citations` (passage, section, file, pages, `origin`), `invalid_citations`; with a learner's key also from that learner's uploads (401 for a key of no learner); grounded on the course's passages or not by `APP_ASK__MODE`; 404 for a course not served, 409 / 502 when the search cannot run, 502 / 503 when the model provider fails (see "Ask") |
-| `POST` | `/v1/admin/courses/{course_id}/ingest` | Ingest a course (needs the `X-Admin-Key` header, otherwise 401): per-file outcome, removed files, stored counts, embedding space and vector count, and `question_bank_items`, the questions its bank now offers; 422 `question_bank_invalid` for a bank file that cannot be used, with nothing written |
+| `POST` | `/v1/chat` | The tutor's reply to one message about a course: `reply`, `citations`, `invalid_citations`, `terms`, `tool_calls` (tool and status); with a learner's key its search also covers that learner's uploads (401 for a key of no learner); 404 for a course not served, 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Chat") |
+| `POST` | `/v1/admin/courses/{course_id}/ingest` | Ingest a course (needs the `X-Admin-Key` header, otherwise 401): per-file outcome, removed files, stored counts, embedding space and vector count, and `question_bank_items`, the questions its bank now offers, and `glossary_terms`, its stored terms; 422 `question_bank_invalid` or `glossary_invalid` for a file that cannot be used, with nothing written |
 | `POST` | `/v1/admin/learners` | Register a learner (needs the `X-Admin-Key` header): `learner_id` and the `api_key` its requests carry, shown only here |
 | `DELETE` | `/v1/admin/learners/{learner_id}` | Remove a learner with every session and answer it has (needs the `X-Admin-Key` header): 204; its key opens nothing afterwards; 404 for a learner that does not exist |
 | `POST` | `/v1/exams/sessions` | Start a practice session of the learner (`Authorization: Bearer <key>`, otherwise 401) on a course or one learning objective: 201 with `session_id`, `question_count`; 404 for a course not served, 409 `question_bank_empty`, 422 `unknown_objective` |
@@ -655,8 +700,10 @@ curl.exe -i -H "X-Request-ID: my-test-1" http://127.0.0.1:8000/health
 
 Every request is traced with [OpenTelemetry](https://opentelemetry.io/docs/languages/python/): one span for the
 request, one for each database query and each call to the embedding server and the model provider, and one for
-each stage of our own code, `search` and `generate_answer`. A retried model call shows as several call spans
-inside `generate_answer`. A stage that fails ends with the status ERROR and the error's class in `error.type`;
+each stage of our own code, such as `search` and `generate_answer`. A retried model call shows as several call spans
+inside `generate_answer`. A chat has one `tutor` span with its model calls and one `execute_tool` span per tool call,
+which holds the tool (`gen_ai.tool.name`), its place (`tool.order`), `tool.status` and the ids of the passages or the
+term it returned (`tool.returned_ids`), never its arguments: the model writes them from the learner's words. A stage that fails ends with the status ERROR and the error's class in `error.type`;
 error messages, query values and request bodies are never written to a span, so a trace holds no question text.
 
 Every response names its trace in the standard

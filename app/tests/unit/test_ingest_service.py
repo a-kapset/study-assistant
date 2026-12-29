@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from study_assistant.courses.models import CourseManifest, CourseSource
+from study_assistant.courses.models import CourseManifest, CourseSource, SourceRole
 from study_assistant.courses.registry import load_course
 from study_assistant.embed.remote import EmbeddingServiceUnavailableError
 from study_assistant.ingest.chunker import ChunkSize
@@ -325,14 +325,20 @@ def test_source_that_is_not_a_pdf_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.covers("US-004", "AC-14")
-def test_question_bank_sources_are_not_chunked() -> None:
-    """Guards the role filter: a question bank is not course text, and its answers must not become chunks."""
+@pytest.mark.parametrize("role", ["question_bank", "glossary"])
+def test_only_course_text_is_chunked(role: SourceRole) -> None:
+    """Adds a question bank or a glossary to the demo course and expects chunks of its text file only.
+
+    Catches a role filter that lets them through: a bank's answers would be found by search, and a glossary file,
+    which is not a PDF, would stop the ingestion of its course.
+    """
     demo = _demo()
-    bank = CourseSource(file="bank.json", role="question_bank", authority="primary")
+    other = CourseSource(file="other.jsonl", role=role, authority="primary")
 
-    prepared = prepare_course(_with_sources(demo, demo.sources[0], bank), REPO_COURSES / "demo", SIZE)
+    prepared = prepare_course(_with_sources(demo, demo.sources[0], other), REPO_COURSES / "demo", SIZE)
 
-    assert [document.source.file for document in prepared] == [DEMO_FILE]
+    files = [document.source.file for document in prepared]
+    assert files == [DEMO_FILE], f"only the text file may be chunked, got {files}"
 
 
 @pytest.mark.covers("US-004", "AC-17")

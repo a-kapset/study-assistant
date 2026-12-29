@@ -32,6 +32,10 @@ sources:
     # Only the teaching text is searched: sections 1.1 and below. The title page and the chapter pages that list
     # the objectives get no chunks.
     content_sections: '[1-6](\.\d+)+'
+  # Terms of the handbook with their definitions, looked up by name.
+  - file: lumen_moths_glossary.jsonl
+    role: glossary
+    authority: primary
   - file: lumen_moths_bank.jsonl
     role: question_bank
     authority: primary

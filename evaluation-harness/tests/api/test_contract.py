@@ -4,8 +4,8 @@ Schemathesis reads ``/openapi.json`` and makes one test per operation. Each test
 valid ones and ones that break the declared rules on purpose, and checks every answer against the description:
 a status the operation declares, a body of the declared shape, never a server error.
 
-Three operations are left out. Asking a question calls the answer model, ingesting a course rewrites its stored
-corpus, and registering a learner would leave a new learner behind with every request.
+Four operations are left out. Asking a question and writing to the tutor call a chat model, ingesting a course
+rewrites its stored corpus, and registering a learner would leave a new learner behind with every request.
 """
 
 from collections.abc import Iterator
@@ -21,11 +21,17 @@ from evalharness.settings import HarnessSettings, StackSettings
 # A generated request to one operation; the library's own type arguments are of no interest here.
 type ApiCase = schemathesis.Case[schemathesis.APIOperation[Any, Any, Any, Any]]
 
-# Never sent by this test: asking calls the answer model, ingesting rewrites a stored corpus, and registering
+# Never sent by this test: ask and chat call a model, ingesting rewrites a stored corpus, and registering
 # leaves a learner behind with every request.
 _ASK = "/v1/ask"
+_CHAT = "/v1/chat"
 _INGEST = r"^/v1/admin/courses/[^/]+/ingest$"
-_LEFT_OUT = {("POST", _ASK), ("POST", "/v1/admin/courses/{course_id}/ingest"), ("POST", LEARNERS_PATH)}
+_LEFT_OUT = {
+    ("POST", _ASK),
+    ("POST", _CHAT),
+    ("POST", "/v1/admin/courses/{course_id}/ingest"),
+    ("POST", LEARNERS_PATH),
+}
 
 
 @pytest.fixture
@@ -53,6 +59,7 @@ def caller_headers(settings: HarnessSettings, stack: StackSettings) -> Iterator[
 schema = (
     schemathesis.pytest.from_fixture("api_schema")
     .exclude(path=_ASK)
+    .exclude(path=_CHAT)
     .exclude(path_regex=_INGEST)
     .exclude(path=LEARNERS_PATH, method="POST")
 )

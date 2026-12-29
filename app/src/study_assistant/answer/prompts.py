@@ -38,14 +38,14 @@ def grounded_instructions(course: CourseManifest) -> str:
     return tutor_instructions(course) + _GROUNDED_RULES
 
 
-def passages_block(hits: Sequence[SearchHit]) -> str:
-    """Return the passages as one <passages> block, numbered from 1 in the order given.
+def passages_block(hits: Sequence[SearchHit], first: int = 1) -> str:
+    """Return the passages as one <passages> block, numbered from ``first`` in the order given.
 
     "<", ">" and "&" in a passage are escaped, so a passage cannot close its own tag or open a new one and pass
     its text off as something other than course text.
     """
     passages = [
         f'<passage id="{number}">\n{escape(hit.text, quote=False)}\n</passage>'
-        for number, hit in enumerate(hits, start=1)
+        for number, hit in enumerate(hits, start=first)
     ]
     return "<passages>\n" + "\n".join(passages) + "\n</passages>"
