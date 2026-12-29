@@ -7,11 +7,11 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field
 
 from study_assistant.answer.models import Answer
 from study_assistant.answer.service import Answerer
-from study_assistant.api.search import MAX_QUERY_LENGTH
+from study_assistant.api.search import LearnerText
 from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.embed.remote import EmbeddingServiceRequestError
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
@@ -25,8 +25,7 @@ class AskRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     course_id: str = Field(pattern=COURSE_ID_PATTERN)
-    # Same limits as a search question: spaces around it are dropped, and a question of spaces only is refused.
-    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)]
+    question: LearnerText
 
 
 def ask_router(

@@ -21,14 +21,21 @@ from study_assistant.settings import SearchSettings
 # Longer than any question of the first course (about 900 characters); a longer text is not a question.
 MAX_QUERY_LENGTH = 2000
 
+# What a learner writes: spaces around it are dropped, and a text of spaces only is refused. Dropping the spaces is not
+# a rule the API description can state, so the pattern tells a client that at least one other character is needed.
+LearnerText = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH),
+    Field(json_schema_extra={"pattern": r"\S"}),
+]
+
 
 class SearchRequest(BaseModel):
     """A question about one course; the number of hits and the lowest score fall back to the settings."""
 
     model_config = ConfigDict(extra="forbid")
     course_id: str = Field(pattern=COURSE_ID_PATTERN)
-    # Spaces around the question are dropped; a question of spaces only is refused.
-    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)]
+    query: LearnerText
     k: int | None = Field(default=None, ge=1)
     min_score: float | None = Field(default=None, ge=-1, le=1)
 

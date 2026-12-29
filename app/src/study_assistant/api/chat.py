@@ -7,9 +7,9 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field
 
-from study_assistant.api.search import MAX_QUERY_LENGTH
+from study_assistant.api.search import LearnerText
 from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
 from study_assistant.llm.providers import LlmError, LlmUnavailableError
@@ -21,8 +21,7 @@ class ChatRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     course_id: str = Field(pattern=COURSE_ID_PATTERN)
-    # Same limits as a question: spaces around it are dropped, and a message of spaces only is refused.
-    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)]
+    message: LearnerText
 
 
 def chat_router(

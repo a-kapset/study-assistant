@@ -56,7 +56,8 @@ evaluation-harness/
 │   │                       #   pair and scan relation files and their checks
 │   ├── oracles/            # scores one search or one answer against the gold section, and sums up a run;
 │   │                       #   the result and progress practice sessions must report, from the answers sent;
-│   │                       #   which options an explanation names
+│   │                       #   which options an explanation names; whether a search of the same request returned
+│   │                       #   every passage the tutor cites
 │   ├── evaluation/         # the retrieval, answer, paraphrase, latency and scan runs: checks, requests, run
 │   │                       #   records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
@@ -549,9 +550,17 @@ answer to whatever question is shown. On a failure Hypothesis prints the shortes
 
 `tests/api/test_contract.py` makes one test per operation of the app's `/openapi.json` with Schemathesis:
 generated requests, valid and deliberately invalid, each answer checked against the declared statuses and
-body shapes, and never a server error. It leaves out `POST /v1/ask` and `POST /v1/chat` (call a model), the ingestion
-endpoint (rewrites a stored corpus) and `POST /v1/admin/learners` (leaves a learner behind), and fails at once
-if one of them is generated anyway. It takes about 20 seconds.
+body shapes, and never a server error. It leaves out the ingestion endpoint (rewrites a stored corpus) and
+`POST /v1/admin/learners` (leaves a learner behind), and fails at once if one of them is generated anyway. Every
+request carries the mark `.fault-empty_output` (see the LLM proxy below), so the model calls of `POST /v1/ask` and
+`POST /v1/chat` cost nothing and must end as the declared 502 `llm_failed`; valid requests to these two go to
+`lumen_moths`, which the stack must serve. It takes about 45 seconds.
+
+`tests/api/test_chat.py` sends the tutor two messages of the `lumen_moths` course whose model calls are recorded. The
+reply to the first must cite passages, and a search in the trace of the same request must have returned each of
+them. The second asks for the meaning of a term: the reply must hold the entry of the course's glossary that the
+lookup in the trace returned. A change in the tutor's instructions, tools or passages shows as a miss in the ledger;
+the two messages are then recorded again (four paid calls, about USD 0.004).
 
 `tests/api/test_uploads.py` checks that a learner's upload reaches nobody else. One learner uploads a PDF with
 a made-up fact that no course holds, into the invented `lumen_moths` course. The owner's usual search must
