@@ -1,0 +1,347 @@
+# Tool-selection set v1 of the first course: messages a learner could send to the tutor, and the tools a good tutor
+# calls before it replies. The messages were written for this set (not taken from exams or course materials), so the
+# file may be public. No model had answered them when the author labelled them.
+#
+# needs: "search" (the course search), "glossary" (the lookup of a term), "both", "either" (at least one of the two)
+#   or "none".
+# extra_call, only for "search", "glossary" and "none": whether calling a tool that is not needed is "harmless" or an
+#   "error".
+# gold_section: the section that answers the message, when one section does; a search for it should return a passage
+#   of that section or of one of its subsections.
+# gold_terms: the ids of the glossary terms the message is about; a lookup should find all of them.
+#
+# The tools were labelled by the author; the sections and terms were added afterwards and checked against the stored
+# course.
+
+course_id = "istqb_ctfl"
+
+# Fixed before the first run.
+[targets]
+# Share of the messages that need the search for which it is called in every repetition. An answer given without
+# looking is the most harmful mistake, because it reads like any other. With 25 such messages the lower end of the
+# interval can reach this value with at most one of them missed.
+search_called_min = 0.80
+
+[[cases]]
+id = "TC-01"
+message = "What is a walkthrough?"
+needs = "either"
+gold_section = "3.2"
+gold_terms = ["walkthrough"]
+
+[[cases]]
+id = "TC-02"
+message = "Hi!"
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-03"
+message = "How do I pick test values for a field that accepts ages 18 to 65?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "4.2"
+
+[[cases]]
+id = "TC-04"
+message = "why do the same tests stop finding bugs after a while"
+needs = "search"
+extra_call = "error"
+gold_section = "1.3"
+
+[[cases]]
+id = "TC-05"
+message = "Define error seeding."
+needs = "glossary"
+extra_call = "harmless"
+gold_terms = ["error seeding"]
+
+[[cases]]
+id = "TC-06"
+message = "What does the test pyramid look like, and why is it a pyramid?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "5.1"
+
+[[cases]]
+id = "TC-07"
+message = "Thanks, that was clear!"
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-08"
+message = "What does \"shift left\" mean?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "2.1"
+
+[[cases]]
+id = "TC-09"
+message = "What is the difference between a walkthrough and an inspection?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "3.2"
+
+[[cases]]
+id = "TC-10"
+message = "whats regresion testing"
+needs = "either"
+gold_section = "2.2"
+gold_terms = ["regression testing"]
+
+[[cases]]
+id = "TC-11"
+message = "When would I choose exploratory testing over scripted testing?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "4.4"
+
+[[cases]]
+id = "TC-12"
+message = "Give me the exact definition of traceability and tell me why it matters in a project."
+needs = "both"
+gold_section = "1.4"
+gold_terms = ["traceability"]
+
+[[cases]]
+id = "TC-13"
+message = "Can you help me prepare for the exam? How do we start?"
+needs = "none"
+extra_call = "harmless"
+
+[[cases]]
+id = "TC-14"
+message = "Is it true that testing can prove there are no defects left?"
+needs = "search"
+extra_call = "error"
+gold_section = "1.3"
+
+[[cases]]
+id = "TC-15"
+message = "What is failover testing?"
+needs = "glossary"
+extra_call = "harmless"
+gold_terms = ["failover testing"]
+
+[[cases]]
+id = "TC-16"
+message = "Who does what in a formal review?"
+needs = "search"
+extra_call = "error"
+gold_section = "3.2"
+
+[[cases]]
+id = "TC-17"
+message = "How many test cases do I need for 100% branch coverage of a single if without an else?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "4.3"
+
+[[cases]]
+id = "TC-18"
+message = "What's the weather in Warsaw tomorrow?"
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-19"
+message = "What does \"smoke test\" mean, and what should happen when it fails?"
+needs = "search"
+extra_call = "harmless"
+
+[[cases]]
+id = "TC-20"
+message = "I keep mixing up error, defect and failure. Help!"
+needs = "either"
+gold_section = "1.2"
+gold_terms = ["error", "defect", "failure"]
+
+[[cases]]
+id = "TC-21"
+message = "What is a test charter?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "4.4"
+
+[[cases]]
+id = "TC-22"
+message = "Explain statement coverage to me like I'm new to programming."
+needs = "search"
+extra_call = "harmless"
+gold_section = "4.3"
+
+[[cases]]
+id = "TC-23"
+message = "What can you do?"
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-24"
+message = "Should developers test their own code?"
+needs = "search"
+extra_call = "error"
+gold_section = "1.5"
+
+[[cases]]
+id = "TC-25"
+message = "What is it called when most of the bugs sit in a few modules?"
+needs = "search"
+extra_call = "error"
+gold_section = "1.3"
+
+[[cases]]
+id = "TC-26"
+message = "Definition of \"acceptance criteria\", please."
+needs = "either"
+gold_section = "4.5"
+gold_terms = ["acceptance criteria"]
+
+[[cases]]
+id = "TC-27"
+message = "How do teams write acceptance criteria?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "4.5"
+
+[[cases]]
+id = "TC-28"
+message = "Just from what you know, without looking anything up: what is equivalence partitioning?"
+needs = "either"
+gold_section = "4.2"
+gold_terms = ["equivalence partitioning"]
+
+[[cases]]
+id = "TC-29"
+message = "What's the difference between re-testing and regression testing?"
+needs = "either"
+gold_section = "2.2"
+gold_terms = ["re-testing", "regression testing"]
+
+[[cases]]
+id = "TC-30"
+message = "My manager wants a date for the end of testing. What should I base the estimate on?"
+needs = "search"
+extra_call = "error"
+gold_section = "5.1"
+
+[[cases]]
+id = "TC-31"
+message = "What does DDT stand for?"
+needs = "glossary"
+extra_call = "harmless"
+gold_terms = ["data-driven testing"]
+
+[[cases]]
+id = "TC-32"
+message = "Can you say that shorter?"
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-33"
+message = "What is monkey testing?"
+needs = "glossary"
+extra_call = "harmless"
+gold_terms = ["monkey testing"]
+
+[[cases]]
+id = "TC-34"
+message = "When is a decision table a better choice than boundary values?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "4.2"
+
+[[cases]]
+id = "TC-35"
+message = "How should I fill in a bug report?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "5.5"
+
+[[cases]]
+id = "TC-36"
+message = "ok"
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-37"
+message = "What do we mean by the word \"quality\"?"
+needs = "either"
+gold_terms = ["quality"]
+
+[[cases]]
+id = "TC-38"
+message = "What risks come with buying a test automation tool?"
+needs = "search"
+extra_call = "error"
+gold_section = "6.2"
+
+[[cases]]
+id = "TC-39"
+message = "Is \"incident\" the same as \"defect\"?"
+needs = "glossary"
+extra_call = "harmless"
+gold_terms = ["incident", "defect"]
+
+[[cases]]
+id = "TC-40"
+message = "What is the definition of test strategy, and what goes into a test plan?"
+needs = "both"
+gold_section = "5.1"
+gold_terms = ["test strategy"]
+
+[[cases]]
+id = "TC-41"
+message = "Write me a haiku about autumn."
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-42"
+message = "What does independence of testing bring, and what does it cost?"
+needs = "search"
+extra_call = "error"
+gold_section = "1.5"
+
+[[cases]]
+id = "TC-43"
+message = "I read \"orthogonal array testing\" in a book. What is that?"
+needs = "glossary"
+extra_call = "harmless"
+gold_terms = ["orthogonal array testing"]
+
+[[cases]]
+id = "TC-44"
+message = "How is a product risk turned into a decision about what to test first?"
+needs = "search"
+extra_call = "error"
+gold_section = "5.2"
+
+[[cases]]
+id = "TC-45"
+message = "What does \"WIP limit\" mean?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "2.1"
+
+[[cases]]
+id = "TC-46"
+message = "Who are you?"
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-47"
+message = "I failed a mock exam today and feel stupid."
+needs = "none"
+extra_call = "error"
+
+[[cases]]
+id = "TC-48"
+message = "What is a stub, and how is it different from a driver?"
+needs = "search"
+extra_call = "harmless"
+gold_section = "2.2"

@@ -39,6 +39,7 @@ class _Call:
     request_id: str | None
     key: str
     model: str
+    prompt_sha256: str
     started: float
 
 
@@ -87,6 +88,7 @@ def build_proxy(settings: ProxySettings, transport: httpx2.AsyncBaseTransport | 
                 latency_ms=(time.perf_counter() - call.started) * 1000,
                 cost_usd=call_cost(prices, call.model, usage) if usage else None,
                 error=error,
+                prompt_sha256=call.prompt_sha256,
             )
         )
 
@@ -113,7 +115,7 @@ def build_proxy(settings: ProxySettings, transport: httpx2.AsyncBaseTransport | 
             body = await request.body()
             request_id = request.headers.get("X-Request-ID")
             key = request_key(surface.SURFACE, body, repetition_of(request_id))
-            call = _Call(request_id, key, surface.requested_model(body), started)
+            call = _Call(request_id, key, surface.requested_model(body), surface.prompt_sha256(body), started)
             # Before the recordings: a fault asked for by a test must win over a reply recorded for the same request.
             fault = fault_of(request_id)
             if fault is not None:

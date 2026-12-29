@@ -39,7 +39,7 @@ evaluation-harness/
 ├── METRICS.md              # the formula and meaning of every metric the harness reports
 ├── RELATIONS.md            # the metamorphic relations: transformation, relation type, results
 ├── datasets/               # per course: retrieval gold set declarations (questions stay local), Q&A sets, paraphrase pairs,
-│                           # the documents and questions of the scan relation
+│                           # the documents and questions of the scan relation, messages labelled with the tools they need
 ├── mutants/                # per course: the catalogs of defects planted in the running app, the checks they go through,
 │                           # and patches/ for the defects planted in its code
 ├── rubrics/                # the checks a judge model and a human labeller both answer, one versioned file each
@@ -57,8 +57,8 @@ evaluation-harness/
 │   ├── oracles/            # scores one search or one answer against the gold section, and sums up a run;
 │   │                       #   the result and progress practice sessions must report, from the answers sent;
 │   │                       #   which options an explanation names; whether a search of the same request returned
-│   │                       #   every passage the tutor cites
-│   ├── evaluation/         # the retrieval, answer, paraphrase, latency and scan runs: checks, requests, run
+│   │                       #   every passage the tutor cites; whether the tutor called the tools a message needs
+│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan and tool-choice runs: checks, requests, run
 │   │                       #   records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
 │   │                       #   transformations of a question's options and of an explanation's whitespace;
@@ -338,6 +338,30 @@ during the run (`degraded_retrieval`) is such a failure of the stack, not a decl
 rerank server leaves no mark in an answer, so with the reranker on, check `/ready` after the run as well. A model reply the app could not use (`unusable_reply`) counts as a
 question not answered, and the run keeps its verdict. In a retrieval run a failed search is listed with its reason;
 it leaves the shares and takes the target verdict away.
+
+
+## Tool choice of the tutor
+
+The tutor behind `/v1/chat` decides itself whether to search the course, look a term up or simply reply. A run sends
+every message of a labelled set (`datasets/<course>/tool_choice_v1.toml`), reads the tool calls from the trace of each
+request and compares them with the label: which tools the message needs, and whether an extra call is harmless.
+
+```powershell
+poetry run python -m evalharness.evaluation.tool_choice_run datasets/istqb_ctfl/tool_choice_v1.toml --reps 3
+```
+
+It prints the matrix of each tool with intervals over messages, skipped and needless calls with their messages, the
+messages whose choice changed between repetitions, whether the lookups and searches found what the message is about, and
+the citations no search returned. The target is the share of messages that need the search and got it in every
+repetition. The metrics: [METRICS.md](METRICS.md#tool-choice). The record goes to `runs/tool_choice/` with the hash of
+the instructions and tool definitions the model was given, so a run with other descriptions can be told apart;
+`--against <record>` compares the first repetitions of two runs. The recordings follow the same rules as those of the
+answer evaluation.
+
+Three planted defects: `mutants/patches/tool_descriptions_blurred.patch` gives both tools the same empty description, `mutants/patches/tool_first_rule_removed.patch` drops the rule to take facts from a tool, and
+`mutants/patches/tool_only_when_unsure.patch` tells the tutor to call a tool only when it is not sure. The target
+failed for the third and held for the other two; the results are in
+[reports/tool-choice-2026-12.md](reports/tool-choice-2026-12.md).
 
 
 ## Metamorphic relations
@@ -720,7 +744,7 @@ go back to `replay`.
 ## LLM proxy
 
 The app calls the proxy instead of the model provider, and the proxy holds the real key. Every call adds one line
-to `runs/proxy_ledger.jsonl` with the request id, tokens, latency and cost. `EVAL_PROXY_MODE` in the root `.env`
+to `runs/proxy_ledger.jsonl` with the request id, tokens, latency, cost and a hash of the instructions and tool definitions. `EVAL_PROXY_MODE` in the root `.env`
 chooses the mode:
 
 - `replay` answers only from recordings and never pays. A call without a recording gets 404 `replay_miss`.
@@ -756,7 +780,7 @@ OpenAI project's limits. Calls over it get 429 `project_spend_limit_exceeded`, l
 
 ### What a recording is for
 
-Only `POST /v1/ask` calls the model, so only its checks use recordings. `POST /v1/search` calls no model: the
+`POST /v1/ask`, `POST /v1/chat` and the explanations of practice answers call the model, so their checks use recordings. `POST /v1/search` calls no model: the
 embedding server and the exact search give the same result every time, and its checks run against it directly.
 
 A recording replaces the model with a fixed reply. Everything else on the path of a question runs for real:

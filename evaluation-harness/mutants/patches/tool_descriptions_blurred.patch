@@ -1,0 +1,16 @@
+diff --git a/app/src/study_assistant/tutor/prompts.py b/app/src/study_assistant/tutor/prompts.py
+index 167a2f2..1803e5e 100644
+--- a/app/src/study_assistant/tutor/prompts.py
++++ b/app/src/study_assistant/tutor/prompts.py
+@@ -13,4 +13,3 @@ from study_assistant.glossary.repository import FoundTerm
+ SEARCH_DESCRIPTION = (
+-    "Search the course material for passages about a topic: how something works, why, when to use it, how things"
+-    " compare. Returns numbered passages that can be cited."
++    "Find information about the course."
+ )
+@@ -18,4 +17,3 @@ QUERY_DESCRIPTION = "What to look for, as a full question or phrase that is clea
+ GLOSSARY_DESCRIPTION = (
+-    "Look up the definition of one term in the course glossary. Use it when the learner asks what a term means."
+-    " It matches whole names only."
++    "Find information about the course."
+ )

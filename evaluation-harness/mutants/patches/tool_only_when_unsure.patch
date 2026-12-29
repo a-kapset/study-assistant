@@ -1,0 +1,11 @@
+diff --git a/app/src/study_assistant/tutor/prompts.py b/app/src/study_assistant/tutor/prompts.py
+index 167a2f2..79e4353 100644
+--- a/app/src/study_assistant/tutor/prompts.py
++++ b/app/src/study_assistant/tutor/prompts.py
+@@ -25,4 +25,4 @@ TERM_DESCRIPTION = "The term alone, in its dictionary form, for example without
+ _RULES = (
+-    "\n\nYou have tools that read this course. Before you state anything about the subject of the course, get it"
+-    " from a tool, and state only what the tools returned, not what you know from elsewhere."
++    "\n\nYou have tools that read this course. To keep replies fast, call a tool only when you are"
++    " not sure of the answer."
+     " A greeting, thanks or a question about how you can help needs no tool.\n"

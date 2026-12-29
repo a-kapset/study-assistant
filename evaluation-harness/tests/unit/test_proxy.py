@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from pydantic import SecretStr
+from pydantic import JsonValue, SecretStr
 from starlette.testclient import TestClient
 
 from evalharness.proxy.app import build_proxy
@@ -447,3 +447,29 @@ def test_a_call_marked_fresh_never_reaches_the_provider_in_replay_mode(tmp_path:
 
     assert provider.calls == [], f"replay mode called the provider for a fresh call: {provider.calls}"
     assert reply.status_code == 404, f"expected a replay miss, got {reply.status_code}: {reply.text}"
+
+
+def test_the_ledger_names_the_instructions_and_tools_apart_from_the_message(tmp_path: Path) -> None:
+    """Sends four requests: a message, another message with the same instructions and tools, then a changed tool
+    description, then changed instructions. Expects one hash for the first two and a new one for each change.
+
+    What a failure tells: a run cannot prove which tool descriptions the model was given, so a changed description
+    would look like the same tutor choosing worse.
+    """
+
+    def body(message: str, tool: str = "Search the course.", system: str = "You are a tutor.") -> dict[str, JsonValue]:
+        """Build a request the way the app's client sends it: the instructions are the first item of the input."""
+        return {
+            "model": "gpt-5.4-mini",
+            "input": [{"role": "system", "content": system}, {"role": "user", "content": message}],
+            "tools": [{"type": "function", "name": "search", "description": tool}],
+        }
+
+    bodies = [body("Hi"), body("What is a barge?"), body("Hi", tool="Find things."), body("Hi", system="Be brief.")]
+    with TestClient(build_proxy(settings_for(tmp_path, "record"), httpx2.MockTransport(FakeProvider()))) as client:
+        for request in bodies:
+            client.post(ROUTE, json=request)
+
+    first, second, other_tool, other_system = (line.prompt_sha256 for line in read_ledger(tmp_path / "ledger.jsonl"))
+    assert first == second, "the learner's message changed the hash of the instructions and tools"
+    assert len({first, other_tool, other_system}) == 3, f"a change was not seen: {first}, {other_tool}, {other_system}"

@@ -29,6 +29,7 @@ type FailureLabel = Literal[
     "provider_refused_access",
     "replay_miss",
     "unusable_reply",
+    "step_limit_reached",
     "app_error",
     "error_as_answer",
 ]
@@ -45,6 +46,7 @@ CATEGORY: dict[FailureLabel, FailureCategory] = {
     "provider_refused_access": "infrastructure",
     "replay_miss": "infrastructure",
     "unusable_reply": "model",
+    "step_limit_reached": "model",
     "app_error": "app",
     "error_as_answer": "app",
 }
@@ -107,6 +109,9 @@ def classify(observation: Observation, calls: Sequence[LedgerLine]) -> FailureLa
         return "search_failed"
     if code == "llm_unavailable":
         return "provider_unreachable"
+    # The tutor asked for tools until its model calls were used up: the model did not come to a reply.
+    if code == "step_limit_reached":
+        return "step_limit_reached"
     if code == "llm_failed" and last is not None:
         return _model_call_label(last)
     return "app_error"

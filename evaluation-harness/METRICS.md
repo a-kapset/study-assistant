@@ -515,6 +515,7 @@ how a run counts the case (see the validity rules of each run above).
 | `provider_refused_access` | `llm_failed`, the last call got 401 or 403 | infrastructure |
 | `replay_miss` | `llm_failed`, the last call had no recording in replay mode | infrastructure |
 | `unusable_reply` | `llm_failed`, the last call got 200: the reply came, the app could not use it | model |
+| `step_limit_reached` | the app's code is `step_limit_reached`: the tutor kept calling tools until its model calls were used up | model |
 | `app_error` | any other error status or code, `llm_failed` without a model call, or a provider refusal of the request (400, 404, 422) | app |
 | `error_as_answer` | status 200, but the last model call of the request failed | app |
 
@@ -1391,7 +1392,72 @@ $`s`$, with its bootstrap interval, and the verdict with $`m = 0.10`$. $`n`$ is 
 search ran. The judged answers use the kept results $`k`$ of the section above, with one more check next to the
 judge's: whether the app answered at all.
 
+## Tool choice
+
+Code: [`src/evalharness/oracles/tool_choice.py`](src/evalharness/oracles/tool_choice.py) (the rules),
+[`src/evalharness/evaluation/tool_choice_run.py`](src/evalharness/evaluation/tool_choice_run.py) (the run and its report).
+
+Every message of a tool-selection set is sent to the tutor $`R`$ times, and the tools it called are read from the
+trace of each request. The label of a message gives each tool a standing: **needed** (it must be called), **allowed**
+(a call is harmless) or **forbidden** (a call is an error). With the label "either", both tools are allowed and at
+least one must be called. A message counts once, whatever $`R`$ is, so the intervals (Wilson) are over messages.
+
+**Matrix of a tool** — the messages by the standing of the tool (rows) and by whether every repetition, some
+repetitions or none called it (columns).
+
+**Called when needed**, $`R_{t}`$ — the recall of tool $`t`$; a search left out in one repetition is an answer from
+memory a learner can get:
+
+```math
+R_{t} = \frac{|N_{t} \cap E_{t}|}{|N_{t}|}
+```
+
+where
+
+- $`t`$ — the tool: the course search or the glossary lookup;
+- $`N_{t}`$ — the messages for which $`t`$ is needed;
+- $`E_{t}`$ — the messages for which every repetition called $`t`$.
+
+The search's value is judged against the set's target like every share: "met" only when the lower end of its interval
+reaches the target.
+
+**Not forbidden when called**, $`P_{t}`$ — the precision of tool $`t`$; a harmless extra call does not lower it:
+
+```math
+P_{t} = 1 - \frac{|F_{t} \cap S_{t}|}{|S_{t}|}
+```
+
+where
+
+- $`F_{t}`$ — the messages for which $`t`$ is forbidden;
+- $`S_{t}`$ — the messages for which at least one repetition called $`t`$.
+
+**No tool** is an outcome of its own, with the same two shares: of the messages that need no tool, those for which no
+repetition called one; and of the messages for which some repetition called nothing, those that need no tool.
+
+**Needed call skipped**, **needless call** — the shares of messages with at least one needed tool missing in some
+repetition, and with a forbidden tool called in some repetition. They are never added up: the first gives an answer
+without evidence, the second costs time and money. **Right choice** is a message with neither.
+
+**Choice changed** — the share of messages whose repetitions did not all call the same tools; a second call of the same
+tool is no change.
+
+**Labelled terms found**, **labelled section found** — of the messages with such a label whose tool was called, those
+for which every repetition with a call got all the labelled terms, or a passage of the labelled section or one of its
+subsections. They judge what the model asked the tool for; a miss of the search itself lowers the second one too.
+
+A message is left out when in some repetition the stack or the app failed, a search ran without the embedding server,
+or the trace was not found; the run then gets no target verdict. A reply the app could not use and a tutor stopped at
+its step limit stay in: they are results of the model, and their calls are in the trace.
+
+Two runs of one set are compared by their first repetitions: the change of the share of right choices with its
+bootstrap interval, and McNemar's exact test on the messages right in one run only.
+
 ## Changes
+
+- **2026-12-29 — tool choice.** New: the matrix of each tool of the tutor with recall and precision, "no tool" as its
+  own outcome, skipped and needless calls apart, the share of messages whose choice changes between repetitions, and
+  whether the arguments found the labelled terms and section. New failure label `step_limit_reached`.
 
 - **2026-12-05 — a text PDF and its scan.** New: the character error rate of OCR per page, over a document and on
   its worst page; the share of questions whose answer page is among the first 5 passages, and the share whose first

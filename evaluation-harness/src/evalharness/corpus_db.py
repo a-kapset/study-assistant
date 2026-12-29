@@ -82,6 +82,18 @@ class CorpusReader:
         ).fetchall()
         return [(section, text) for section, text in rows]
 
+    def chunk_sections(self, course_id: str) -> dict[str, str | None]:
+        """Map the id of every stored chunk of a course to its section; None for text before any heading."""
+        rows = self._conn.execute(
+            "SELECT chunk_id, section_id FROM chunks WHERE course_id = %s", (course_id,)
+        ).fetchall()
+        return {chunk_id: section for chunk_id, section in rows}
+
+    def term_ids(self, course_id: str) -> set[str]:
+        """Return the ids of a course's glossary terms, in the form a lookup's trace names them."""
+        rows = self._conn.execute("SELECT term_id FROM glossary_terms WHERE course_id = %s", (course_id,)).fetchall()
+        return {row[0] for row in rows}
+
     def section_ids(self, course_id: str) -> set[str]:
         """Return the ids of a course's headed sections, in the form search hits name them (e.g. "4.2")."""
         rows = self._conn.execute(

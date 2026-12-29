@@ -17,7 +17,9 @@ class LedgerLine(BaseModel):
     listed price whoever answered, so a replayed run still shows the cost of each question; it is ``None`` when
     there is no price or no token count. Token fields are ``None`` when the reply reported no counts. ``error`` is
     the provider's error code for an error reply (it tells a rate limit from a spending limit), or what went wrong
-    on the proxy's side.
+    on the proxy's side. ``prompt_sha256`` names the instructions, tool definitions and reply form the model was given,
+    without the message: two runs with the same value told the model the same. Lines written before it was kept
+    have none.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -36,6 +38,7 @@ class LedgerLine(BaseModel):
     latency_ms: float
     cost_usd: float | None
     error: str | None
+    prompt_sha256: str | None = None
 
 
 class Ledger:

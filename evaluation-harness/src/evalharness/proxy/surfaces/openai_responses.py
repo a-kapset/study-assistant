@@ -3,11 +3,11 @@
 import json
 from collections.abc import Mapping
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from evalharness.proxy.faults import FaultKind
 from evalharness.proxy.prices import TokenUsage
-from evalharness.proxy.surfaces import ReplyFacts
+from evalharness.proxy.surfaces import ReplyFacts, fixed_parts_sha256
 
 SURFACE = "openai_responses"
 PROVIDER = "openai"
@@ -53,6 +53,31 @@ class _Request(BaseModel):
 def requested_model(body: bytes) -> str:
     """Return the model a request asks for, as "provider/model", the form the price table uses."""
     return f"{PROVIDER}/{_Request.model_validate_json(body).model}"
+
+
+class _FixedParts(BaseModel):
+    """The parts of a request that do not depend on the message; ``input`` is read only for its system messages."""
+
+    instructions: JsonValue = None
+    tools: JsonValue = None
+    text: JsonValue = None
+    input: JsonValue = None
+
+
+def prompt_sha256(body: bytes) -> str:
+    """Return the hash of the instructions, the tool definitions and the form of the reply.
+
+    A client may send its instructions in their own field or as system messages at the start of the input, so both
+    are read. The learner's message and what the tools returned are left out.
+    """
+    request = _FixedParts.model_validate_json(body)
+    items = request.input if isinstance(request.input, list) else []
+    system: list[JsonValue] = [
+        item for item in items if isinstance(item, dict) and item.get("role") in ("system", "developer")
+    ]
+    return fixed_parts_sha256(
+        {"instructions": request.instructions, "tools": request.tools, "text": request.text, "system": system}
+    )
 
 
 def upstream_headers(api_key: str, incoming: Mapping[str, str]) -> dict[str, str]:

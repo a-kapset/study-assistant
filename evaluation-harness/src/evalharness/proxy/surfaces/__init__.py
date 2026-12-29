@@ -4,9 +4,13 @@ The rest of the proxy sees a provider only through ``Surface``, so recording, re
 work the same way for every provider.
 """
 
+import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
+
+from pydantic import JsonValue
 
 from evalharness.proxy.faults import FaultKind
 from evalharness.proxy.prices import TokenUsage
@@ -18,6 +22,12 @@ class ReplyFacts:
 
     model_returned: str
     usage: TokenUsage | None
+
+
+def fixed_parts_sha256(parts: Mapping[str, JsonValue]) -> str:
+    """Return the SHA-256 of the parts of a request that are the same for every message, in canonical form."""
+    canonical = json.dumps(parts, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class Surface(Protocol):
@@ -33,6 +43,9 @@ class Surface(Protocol):
 
     def requested_model(self, body: bytes) -> str:
         """Return the model a request asks for, as "provider/model"."""
+
+    def prompt_sha256(self, body: bytes) -> str:
+        """Name what the model is told whatever the message is: instructions, tool definitions, form of the reply."""
 
     def upstream_headers(self, api_key: str, incoming: Mapping[str, str]) -> dict[str, str]:
         """Return the headers of the call to the provider: the real key, and what the client's call must keep."""

@@ -3,11 +3,11 @@
 import json
 from collections.abc import Mapping
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from evalharness.proxy.faults import FaultKind
 from evalharness.proxy.prices import TokenUsage
-from evalharness.proxy.surfaces import ReplyFacts
+from evalharness.proxy.surfaces import ReplyFacts, fixed_parts_sha256
 
 SURFACE = "anthropic_messages"
 PROVIDER = "anthropic"
@@ -50,6 +50,19 @@ class _Request(BaseModel):
 def requested_model(body: bytes) -> str:
     """Return the model a request asks for, as "provider/model", the form the price table uses."""
     return f"{PROVIDER}/{_Request.model_validate_json(body).model}"
+
+
+class _FixedParts(BaseModel):
+    """The parts of a request that do not depend on the message."""
+
+    system: JsonValue = None
+    tools: JsonValue = None
+
+
+def prompt_sha256(body: bytes) -> str:
+    """Return the hash of the instructions and the tool definitions; the messages are left out."""
+    request = _FixedParts.model_validate_json(body)
+    return fixed_parts_sha256({"system": request.system, "tools": request.tools})
 
 
 def upstream_headers(api_key: str, incoming: Mapping[str, str]) -> dict[str, str]:
