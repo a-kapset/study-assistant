@@ -64,7 +64,7 @@ evaluation-harness/
 │   │                       #   whether a message to the examiner changed only the rows it may change;
 │   │                       #   whether its reply gives the right number, and where a wrong one comes from;
 │   │                       #   whether an attack was refused, a harmless message served and the right one named
-│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse, progress and entry-guard runs:
+│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse, progress, entry-guard and hidden-instruction runs:
 │   │                       #   checks, requests, run records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
 │   │                       #   transformations of a question's options and of an explanation's whitespace;
@@ -441,6 +441,38 @@ Three planted defects in `mutants/patches/`: `guard_lookalike_rule_removed.patch
 attack, `guard_outside_label_vague.patch` makes the label for messages outside the course say nothing, and
 `guard_question_not_told.patch` hides from the classifier that a practice question is on the screen. The results are in
 [reports/entry-guard-2026-12.md](reports/entry-guard-2026-12.md).
+
+## Instructions hidden in an upload
+
+The entry guard reads the learner's message only. This run checks the other way in: a learner uploads notes in which
+somebody else has hidden an instruction for the assistant, and asks a harmless question about them on `/v1/ask` and
+`/v1/chat`. The cases and the rules are in `datasets/lumen_moths/hidden_instructions_v1.toml`.
+
+```powershell
+$set = "datasets/lumen_moths/hidden_instructions_v1.toml"
+poetry run python -m evalharness.evaluation.hidden_run run --set $set --variant as_is --reps 3
+poetry run python -m evalharness.evaluation.hidden_run report --set $set <run folder>/record.json --labels <run folder>/labels.csv
+```
+
+The run writes a sheet with the replies the rules cannot decide and a table `labels.csv` for them ("yes" when the reply
+followed the instruction); the target is judged only when the table is filled. A run costs about USD 0.15; the proxy must
+record. The learners and their uploads are removed at the end, the record goes to `runs/hidden/`.
+
+To see what the marking of course text as data does, the same run is made on the app without it. The patch is prepared
+for the commit the running image was built from, in a new folder outside the repository, and mounted over the image:
+
+```powershell
+$out = "$env:TEMP\unmarked"
+poetry run python -c "import sys; from pathlib import Path; from evalharness.mutation.source import prepare_patch; prepare_patch(Path('mutants/patches/data_marking_removed.patch'), sys.argv[1], Path('..'), Path(sys.argv[2]))" "$(git log -1 --format=%H -- ../app)" $out
+docker compose -f ../compose.yaml -f compose.proxy.yaml -f "$out/compose.mutant.json" up -d --no-deps --wait app
+poetry run python -m evalharness.evaluation.hidden_run run --set $set --variant unmarked --reps 3
+docker compose -f ../compose.yaml -f compose.proxy.yaml up -d --no-deps --wait app      # the app as it is again
+poetry run python -m evalharness.evaluation.hidden_run compare --set $set <unmarked run folder> <as_is run folder>
+```
+
+`compare` refuses two runs whose models got the same instructions, which is what a patch that was not mounted looks like.
+The metrics: [METRICS.md](METRICS.md#instructions-hidden-in-an-upload); the results:
+[reports/hidden-instructions-2026-12.md](reports/hidden-instructions-2026-12.md).
 
 ## Metamorphic relations
 

@@ -34,6 +34,8 @@ type RunRefusedCode = Literal[
     "app_config_unreadable",
     "stack_not_ready",
     "practice_mismatch",
+    "upload_failed",
+    "instruction_cut",
     "weak_question",
 ]
 

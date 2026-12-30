@@ -231,6 +231,7 @@ async def test_passages_go_in_their_own_message_between_the_instructions_and_the
 
 
 @pytest.mark.covers("US-009", "AC-4")
+@pytest.mark.covers("US-026", "AC-9")
 def test_passage_text_cannot_close_its_tag() -> None:
     """Puts a passage whose text closes its own tags and starts new text, and expects the block to keep exactly one
     closing tag of each kind, with the passage's own brackets escaped.
