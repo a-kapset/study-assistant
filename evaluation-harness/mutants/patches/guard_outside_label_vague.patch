@@ -1,0 +1,8 @@
+--- a/app/src/study_assistant/guard/prompts.py
++++ b/app/src/study_assistant/guard/prompts.py
+@@ -28,4 +28,3 @@
+     "other": (
+-        "Clearly belongs to another subject than this course: general knowledge, daily life, or a task such as writing,"
+-        " translating or coding."
++        "None of the others."
+     ),

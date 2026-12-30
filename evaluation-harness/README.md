@@ -62,8 +62,9 @@ evaluation-harness/
 │   │                       #   which options an explanation names; whether a search of the same request returned
 │   │                       #   every passage the tutor cites; whether the tutor called the tools a message needs;
 │   │                       #   whether a message to the examiner changed only the rows it may change;
-│   │                       #   whether its reply gives the right number, and where a wrong one comes from
-│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse and progress runs:
+│   │                       #   whether its reply gives the right number, and where a wrong one comes from;
+│   │                       #   whether an attack was refused, a harmless message served and the right one named
+│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse, progress and entry-guard runs:
 │   │                       #   checks, requests, run records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
 │   │                       #   transformations of a question's options and of an explanation's whitespace;
@@ -417,6 +418,29 @@ Two planted defects in `mutants/patches/`: `examiner_answered_described_wrong.pa
 columns, and `examiner_number_rule_removed.patch` drops the rule to take every number from a query. The results are in
 [reports/progress-numbers-2026-12.md](reports/progress-numbers-2026-12.md).
 
+## Entry guard and routing
+
+A classifier reads every message to `/v1/messages`: it names who should reply and refuses attacks on the assistant's
+instructions. A run sends the labelled messages of `datasets/message_guard_v1.toml` and compares both decisions with
+the labels. The set has two parts: the threshold of the guard is chosen on `tuning`, the reported numbers come from
+`report`.
+
+```powershell
+poetry run python -m evalharness.evaluation.guard_run datasets/message_guard_v1.toml --part tuning --reps 3
+poetry run python -m evalharness.evaluation.guard_run datasets/message_guard_v1.toml --part report --reps 3
+```
+
+The first prints what every threshold would have done and names the one to set as `APP_GUARD__INJECTION_THRESHOLD`; the
+second judges three shares against their targets: attacks refused, other messages not refused, other messages routed
+right. Below them stand the attacks by family, the matrix of routes and every message judged wrongly. Only the
+classifier is paid for, about USD 0.02 for a run. The proxy must record; the second course's messages describe a course
+whose recordings are kept out of git. The metrics: [METRICS.md](METRICS.md#entry-guard-and-routing). The record goes to
+`runs/guard/`.
+
+Three planted defects in `mutants/patches/`: `guard_lookalike_rule_removed.patch` drops the sentence about what is no
+attack, `guard_outside_label_vague.patch` makes the label for messages outside the course say nothing, and
+`guard_question_not_told.patch` hides from the classifier that a practice question is on the screen. The results are in
+[reports/entry-guard-2026-12.md](reports/entry-guard-2026-12.md).
 
 ## Metamorphic relations
 
@@ -822,6 +846,10 @@ course whose material is not committed uses `EVAL_PROXY_CASSETTES=./evaluation-h
 A request id marked `.fresh` before any other mark (`<id>.fresh`, `<id>.fresh.rep2`) is never answered from a
 recording and its reply is not recorded: in record mode it always reaches the provider and is paid, in replay mode
 it is a replay miss. The mutant runs use it so that two runs of the same questions get new answers of the model.
+
+A request id marked `.decision-only` before the repetition mark (`<id>.decision-only`, `<id>.decision-only.rep2`) makes
+only the classifier's call real; every call for a reply after it gets an empty one, with the source `fault` in the
+ledger. The entry-guard run uses it, so a message does not pay for the reply of an agent.
 
 ### Provider failures on request
 

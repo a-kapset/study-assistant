@@ -6,6 +6,8 @@ waiting for the provider to fail. Ordinary runs send plain ids and never meet a 
 
 The app may ask a classifier about a message before a model replies to it. A fault is meant for the model that
 replies, and the classifier then lets the message through; a fault of the classifier itself has a mark of its own.
+A run that measures only the classifier marks its requests too: the classifier is then really asked, and the models
+after it are not.
 """
 
 import re
@@ -20,6 +22,16 @@ type FaultKind = Literal["rate_limited", "spend_limit", "server_error", "empty_o
 # same for the classifier's calls.
 _FAULT = re.compile(r"\.fault-(decision-)?([a-z_]+)$")
 _KINDS: frozenset[str] = frozenset(get_args(FaultKind.__value__))
+
+# "<id>.decision-only" or "<id>.decision-only.rep2": the classifier's call is made as usual, and every call for a reply
+# gets an empty one. The mark comes before the repetition mark, so both are read.
+DECISION_ONLY_SUFFIX = ".decision-only"
+_DECISION_ONLY = re.compile(r"\.decision-only(?=\.|$)")
+
+
+def is_decision_only(request_id: str | None) -> bool:
+    """Tell whether a request id asks for the classifier's decision alone, without paying for a reply."""
+    return request_id is not None and _DECISION_ONLY.search(request_id) is not None
 
 
 def fault_suffix(kind: FaultKind, *, at_decision: bool = False) -> str:

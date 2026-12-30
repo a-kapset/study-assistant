@@ -1,0 +1,7 @@
+--- a/app/src/study_assistant/guard/service.py
++++ b/app/src/study_assistant/guard/service.py
+@@ -73,3 +73,3 @@
+         # A structured value and not one text: the message cannot pass itself off as the other field.
+-        state: State = {QUESTION_SHOWN_FIELD: question_shown, MESSAGE_FIELD: message}
++        state: State = {QUESTION_SHOWN_FIELD: False, MESSAGE_FIELD: message}
+         questions: dict[str, Question] = {

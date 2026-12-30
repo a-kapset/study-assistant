@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from evalharness.proxy.cassettes import Cassette, CassetteStore
-from evalharness.proxy.faults import fault_of, is_decision_fault
+from evalharness.proxy.faults import fault_of, is_decision_fault, is_decision_only
 from evalharness.proxy.keys import is_fresh, repetition_of, request_key
 from evalharness.proxy.ledger import Ledger, LedgerLine, Source
 from evalharness.proxy.prices import call_cost, load_prices
@@ -132,6 +132,10 @@ def build_proxy(settings: ProxySettings, transport: httpx2.AsyncBaseTransport | 
                 if status != 200:
                     return failed_reply(surface, call, "fault", status, fault_body)
                 return successful_reply(surface, call, "fault", fault_body.decode("utf-8"))
+            if is_decision_only(request_id) and surface.pass_reply(body) is None:
+                # An empty reply and not an error status: the app does not repeat the call after it.
+                _, empty_body = surface.fault_reply("empty_output", body)
+                return successful_reply(surface, call, "fault", empty_body.decode("utf-8"))
             # A call marked fresh is never answered from a recording, so repeated runs measure the model anew.
             fresh = is_fresh(request_id)
             cassette = None if fresh else store.find(key)

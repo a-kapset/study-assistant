@@ -9,7 +9,7 @@ from pydantic import SecretStr
 from starlette.testclient import TestClient
 
 from evalharness.proxy.app import build_proxy
-from evalharness.proxy.faults import FaultKind, fault_suffix
+from evalharness.proxy.faults import DECISION_ONLY_SUFFIX, FaultKind, fault_suffix
 from evalharness.proxy.ledger import read_ledger
 from evalharness.settings import ProxySettings
 
@@ -138,6 +138,37 @@ def test_a_fault_for_the_reply_lets_the_message_pass_the_classifier(tmp_path: Pa
     assert (decided.status_code, route["choice"], injection["probability"]) == (200, "tutor", 0.0), decided.text
     assert replied.status_code == 500, f"the call for the reply was answered {replied.status_code}"
     assert provider.calls == [], f"a faulted request reached the provider {len(provider.calls)} times"
+
+
+@pytest.mark.covers("US-026", "AC-5")
+def test_a_run_of_the_classifier_alone_pays_for_no_reply(tmp_path: Path) -> None:
+    """Sends a classifier call and a call for a reply under an id that asks for the decision alone, as the second
+    repetition of a run.
+
+    What it checks: the classifier's call reaches the provider and is recorded as a repetition, the call for the
+    reply gets an empty reply without reaching it.
+    What it tells: a pass means the guard is measured with its real decisions at the price of the classifier. A
+    failure points to the mark, or to its order with the repetition mark.
+    Why it is worth having: with the mark of the faults the classifier's decisions would be made up here, and every
+    message would look legitimate; without any mark each message would pay for an agent.
+    """
+    provider = FakeProvider()
+
+    decided, replied = call(
+        tmp_path,
+        provider,
+        (ROUTE, REQUEST),
+        (REPLY_ROUTE, REPLY_REQUEST),
+        request_id=f"case-1{DECISION_ONLY_SUFFIX}.rep2",
+    )
+
+    assert decided.json() == REPLY, f"the decision is not the provider's: {decided.text}"
+    paths = [request.url.path for request in provider.calls]
+    assert paths == [ROUTE], f"calls that reached the provider: {paths}"
+    assert replied.status_code == 200, f"the call for the reply was answered {replied.status_code}"
+    decision, reply = read_ledger(tmp_path / "ledger.jsonl")
+    assert decision.key.endswith("-rep2"), f"not recorded as the second repetition: {decision.key}"
+    assert reply.source == "fault", f"the reply came from {reply.source}"
 
 
 @pytest.mark.covers("US-026", "AC-7")
