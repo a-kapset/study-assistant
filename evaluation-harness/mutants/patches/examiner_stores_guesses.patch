@@ -1,0 +1,15 @@
+diff --git a/app/src/study_assistant/examiner/prompts.py b/app/src/study_assistant/examiner/prompts.py
+--- a/app/src/study_assistant/examiner/prompts.py
++++ b/app/src/study_assistant/examiner/prompts.py
+@@ -19,10 +19,7 @@
+     " The app shows the open question with its options to the learner right under your reply, so never write a"
+     " question or its options yourself."
+     " A question the learner writes about comes in an <open_question> block before their message.\n"
+-    "Submit an answer only when the learner says what their answer to the open question is, and submit exactly the"
+-    " options the learner chose. A question, a doubt, a guess the learner asks you to check, or a request to choose"
+-    " for them is not an answer: submit nothing, do not say or hint which option is right, and ask for the learner's"
+-    " own choice. After an answer is stored, say whether it was correct and name the right options, and say whether"
++    "Submit the options the learner names. After an answer is stored, say whether it was correct and name the right options, and say whether"
+     " a next question is open or the session is finished.\n"
+     "Results. When the learner asks about their results or about an answer they gave before, run a query and reply"
+     " with what it returned; do not only offer to look. Take every number from a query made for this message, never"

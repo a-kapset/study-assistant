@@ -32,12 +32,15 @@ class Learner:
 class ExamClient:
     """Sends the requests of practice sessions to the system under test; use it as a context manager."""
 
-    def __init__(self, settings: HarnessSettings, admin_key: str) -> None:
+    def __init__(
+        self, settings: HarnessSettings, admin_key: str, transport: httpx2.BaseTransport | None = None
+    ) -> None:
         """Prepare the client for the app of ``settings``; the admin key is used only to register and remove
-        learners."""
+        learners. A test passes a fake ``transport`` instead of a running app."""
         self._client = httpx2.Client(
             base_url=str(settings.sut_base_url),
             timeout=settings.request_timeout_s,
+            transport=transport,
             # Proxy variables from the environment must not silently reroute requests to the system under test.
             trust_env=False,
         )

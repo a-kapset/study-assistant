@@ -33,6 +33,7 @@ type RunRefusedCode = Literal[
     "gold_question_in_corpus",
     "app_config_unreadable",
     "stack_not_ready",
+    "practice_mismatch",
 ]
 
 

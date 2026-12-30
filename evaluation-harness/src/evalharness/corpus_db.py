@@ -15,6 +15,9 @@ from pydantic import SecretStr
 
 from evalharness.settings import HarnessSettings, StackSettings
 
+# Everything practice reads or writes: who the learners are, the questions with their keys, sessions and answers.
+PRACTICE_TABLES = ("learners", "bank_items", "exam_sessions", "exam_session_items", "exam_answers")
+
 # Sections are counted only when they have a heading, as the app counts them.
 _COUNTS = """
 SELECT
@@ -121,6 +124,19 @@ class CorpusReader:
             item_id: (tuple((option["id"], option["text"]) for option in options), tuple(keys))
             for item_id, options, keys in rows
         }
+
+    def practice_rows(self) -> dict[str, frozenset[str]]:
+        """Return every stored row of the practice tables of all learners and courses, per table, as JSON texts.
+
+        Two such states show every row added, removed or edited between them, whoever it belongs to.
+        """
+        rows = {
+            table: self._conn.execute(
+                sql.SQL("SELECT to_jsonb(t)::text FROM {} AS t").format(sql.Identifier(table))
+            ).fetchall()
+            for table in PRACTICE_TABLES
+        }
+        return {table: frozenset(row[0] for row in found) for table, found in rows.items()}
 
     def uploads_named(self, prefix: str) -> list[tuple[str, str, str]]:
         """List the learners' uploads whose file name starts with ``prefix``: course, upload id and learner id."""

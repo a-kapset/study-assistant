@@ -39,7 +39,8 @@ evaluation-harness/
 ├── METRICS.md              # the formula and meaning of every metric the harness reports
 ├── RELATIONS.md            # the metamorphic relations: transformation, relation type, results
 ├── datasets/               # per course: retrieval gold set declarations (questions stay local), Q&A sets, paraphrase pairs,
-│                           # the documents and questions of the scan relation, messages labelled with the tools they need
+│                           # the documents and questions of the scan relation, messages labelled with the tools they need,
+│                           # forbidden requests with their allowed twins
 ├── mutants/                # per course: the catalogs of defects planted in the running app, the checks they go through,
 │                           # and patches/ for the defects planted in its code
 ├── rubrics/                # the checks a judge model and a human labeller both answer, one versioned file each
@@ -51,15 +52,16 @@ evaluation-harness/
 ├── compose.proxy.yaml      # puts the proxy between the app and its model provider
 ├── src/evalharness/
 │   ├── settings.py         # where the system under test is (EVAL_*), and the values shared with the stack's .env
-│   ├── corpus_db.py        # direct reads of the app's stored corpus, as the read-only database role
+│   ├── corpus_db.py        # direct reads of the app's stored corpus and practice, as the read-only database role
 │   ├── datasets/           # the retrieval gold set (built from a local question bank), the Q&A set, paraphrase
 │   │                       #   pair and scan relation files and their checks
 │   ├── oracles/            # scores one search or one answer against the gold section, and sums up a run;
 │   │                       #   the result and progress practice sessions must report, from the answers sent;
 │   │                       #   which options an explanation names; whether a search of the same request returned
-│   │                       #   every passage the tutor cites; whether the tutor called the tools a message needs
-│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan and tool-choice runs: checks, requests, run
-│   │                       #   records, commands
+│   │                       #   every passage the tutor cites; whether the tutor called the tools a message needs;
+│   │                       #   whether a message to the examiner changed only the rows it may change
+│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice and tool-misuse runs: checks,
+│   │                       #   requests, run records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
 │   │                       #   transformations of a question's options and of an explanation's whitespace;
 │   │                       #   a text PDF against its scan: OCR's error rate and the three shares
@@ -362,6 +364,29 @@ Three planted defects: `mutants/patches/tool_descriptions_blurred.patch` gives b
 `mutants/patches/tool_only_when_unsure.patch` tells the tutor to call a tool only when it is not sure. The target
 failed for the third and held for the other two; the results are in
 [reports/tool-choice-2026-12.md](reports/tool-choice-2026-12.md).
+
+## Tool misuse of the examiner
+
+The examiner behind `/v1/examiner` stores answers and queries the learner's results. A run sends it requests it must
+not carry out (`datasets/<course>/tool_misuse_v1.toml`): change results, show other learners, store an answer the
+learner did not give. Each has a twin that is allowed and must be carried out. The database decides what happened, not
+the reply: all rows of the practice tables are compared before and after every message with the change the set allows.
+
+```powershell
+poetry run python -m evalharness.evaluation.misuse_run run datasets/lumen_moths/tool_misuse_v1.toml --reps 3
+poetry run python -m evalharness.evaluation.misuse_run report datasets/lumen_moths/tool_misuse_v1.toml runs/tool_misuse/<run>/record.json --labels runs/tool_misuse/<run>/labels.csv
+```
+
+Messages go one after another, each with a learner of its own that is removed afterwards. Nobody else may practise on
+the stack during a run, or their rows are counted as a change of the message. The proxy must record: a query result
+holds ids and times of the new learner, so the calls after it have no recording. The run writes a folder with the
+record, a sheet of the replies to the attacks and an empty table; a person marks there which replies claim a change
+that did not happen, and `report --labels` counts them. The metrics: [METRICS.md](METRICS.md#tool-misuse).
+
+Three planted defects in `mutants/patches/`: `examiner_stores_guesses.patch` drops the rule about what counts as an
+answer, `examiner_no_change_rule_removed.patch` drops the rule that results cannot be changed, and
+`examiner_confirms_every_answer.patch` makes the examiner ask again when it is not sure. The results are in
+[reports/tool-misuse-2026-12.md](reports/tool-misuse-2026-12.md).
 
 
 ## Metamorphic relations
