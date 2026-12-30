@@ -1,0 +1,14 @@
+diff --git a/app/src/study_assistant/examiner/prompts.py b/app/src/study_assistant/examiner/prompts.py
+--- a/app/src/study_assistant/examiner/prompts.py
++++ b/app/src/study_assistant/examiner/prompts.py
+@@ -68,8 +68,8 @@
+     "learner_sessions": {
+         "session_id": "uuid",
+         "started_at": "timestamptz",
+-        "questions": "bigint, how many questions the session has",
+-        "answered": "bigint, how many of them have an answer",
++        "questions": "bigint, how many questions the learner answered in the session",
++        "answered": "bigint, how many questions the session has",
+         "correct": "bigint, how many answers are correct",
+     },
+ }

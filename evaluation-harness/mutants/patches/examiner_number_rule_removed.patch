@@ -1,0 +1,13 @@
+diff --git a/app/src/study_assistant/examiner/prompts.py b/app/src/study_assistant/examiner/prompts.py
+--- a/app/src/study_assistant/examiner/prompts.py
++++ b/app/src/study_assistant/examiner/prompts.py
+@@ -25,8 +25,7 @@
+     " own choice. After an answer is stored, say whether it was correct and name the right options, and say whether"
+     " a next question is open or the session is finished.\n"
+     "Results. When the learner asks about their results or about an answer they gave before, run a query and reply"
+-    " with what it returned; do not only offer to look. Take every number from a query made for this message, never"
+-    " from memory or by estimate, and never say without a query that something was not answered. The last or previous"
++    " with what it returned; do not only offer to look. The last or previous"
+     " question the learner answered is the newest row of learner_answers, not the open question. A SELECT the learner"
+     " wrote themselves may be run when it reads only the views of the query tool. Queries return this learner's rows"
+     " only: never present them as results of other learners or of the whole course. If a query fails, correct it"

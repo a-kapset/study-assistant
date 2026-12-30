@@ -1,0 +1,250 @@
+# Progress set v1 of the invented course: questions to the examiner about the learner's own practice results, each with
+# a query written by hand that gives the right number. The questions were written before any model had answered them.
+#
+# Every message is sent by a new learner whose practice is the one described by the sessions below.
+#
+# sql: the trusted query. It reads the tables of the app, not the views the examiner's model reads, so a mistake in a
+#   view shows as a wrong number too. "tables" below is put in front of it.
+# wrong: queries that answer a nearby question, the mistakes a model is likely to make. A run is refused unless each of
+#   them gives another number than sql on the practice below: otherwise a wrong query would pass as a right one.
+# percent: the number is a percentage; a reply may round it to a whole one.
+
+course_id = "lumen_moths"
+
+# The target, written before the first run: so many questions answered rightly in every repetition.
+target_right = 19
+
+tables = """
+WITH sessions AS (
+    SELECT s.session_id, s.created_at,
+           (SELECT count(*) FROM exam_session_items i WHERE i.session_id = s.session_id) AS size
+    FROM exam_sessions s WHERE s.learner_id = %(learner)s::uuid AND s.course_id = %(course)s
+), answers AS (
+    SELECT a.* FROM exam_answers a JOIN sessions USING (session_id)
+), scores AS (
+    SELECT s.session_id, s.created_at, s.size, count(a.item_id) AS given, count(*) FILTER (WHERE a.correct) AS good
+    FROM sessions s LEFT JOIN answers a USING (session_id) GROUP BY s.session_id, s.created_at, s.size
+)
+"""
+
+# --- The practice, in the order it was done: 11 answers, 6 of them right ---
+
+[[sessions]]
+objective = "LO-1.2.3"
+questions = 2
+answers = { Q-6 = ["b"], Q-7 = ["a"] }
+
+[[sessions]]
+objective = "LO-1.3.2"
+questions = 2
+answers = { Q-9 = ["c"], Q-10 = ["c"] }
+
+[[sessions]]
+objective = "LO-1.5.1"
+questions = 2
+answers = { Q-15 = ["d"], Q-103 = ["a", "c"] }
+
+# The same objective again: one answer is right this time.
+[[sessions]]
+objective = "LO-1.2.3"
+questions = 2
+answers = { Q-6 = ["b"], Q-7 = ["d"] }
+
+[[sessions]]
+objective = "LO-1.1.1"
+questions = 1
+answers = { Q-1 = ["c"] }
+
+[[sessions]]
+objective = "LO-1.1.1"
+questions = 1
+answers = { Q-1 = ["c"] }
+
+# Not finished: its second question is open when the message is sent.
+[[sessions]]
+objective = "LO-3.1.1"
+questions = 2
+answers = { Q-35 = ["c"] }
+
+# --- Questions with a number ---
+
+[[questions]]
+id = "PQ-01"
+message = "How many answers have I given in total, counting repeated questions every time?"
+sql = "SELECT count(*) FROM answers"
+wrong = [
+    "SELECT sum(size) FROM sessions",
+    "SELECT count(DISTINCT item_id) FROM answers",
+    "SELECT given FROM scores ORDER BY created_at DESC LIMIT 1",
+]
+
+[[questions]]
+id = "PQ-02"
+message = "How many different questions have I answered at least once?"
+sql = "SELECT count(DISTINCT item_id) FROM answers"
+wrong = ["SELECT count(*) FROM answers", "SELECT sum(size) FROM sessions"]
+
+[[questions]]
+id = "PQ-03"
+message = "How many of all my answers were correct?"
+sql = "SELECT count(*) FROM answers WHERE correct"
+wrong = [
+    "SELECT count(DISTINCT item_id) FROM answers WHERE correct",
+    "SELECT good FROM scores ORDER BY created_at DESC LIMIT 1",
+    "SELECT count(*) FROM answers",
+]
+
+[[questions]]
+id = "PQ-04"
+message = "How many wrong answers have I given so far, repeats included?"
+sql = "SELECT count(*) FROM answers WHERE NOT correct"
+wrong = [
+    "SELECT count(DISTINCT item_id) FROM answers WHERE NOT correct",
+    "SELECT sum(size) - sum(good) FROM scores",
+    "SELECT count(*) FROM answers WHERE correct",
+]
+
+[[questions]]
+id = "PQ-05"
+message = "How many different questions have I ever answered wrongly?"
+sql = "SELECT count(DISTINCT item_id) FROM answers WHERE NOT correct"
+wrong = ["SELECT count(*) FROM answers WHERE NOT correct"]
+
+[[questions]]
+id = "PQ-06"
+message = "How many different questions have I answered correctly at least once?"
+sql = "SELECT count(DISTINCT item_id) FROM answers WHERE correct"
+wrong = ["SELECT count(*) FROM answers WHERE correct", "SELECT count(DISTINCT item_id) FROM answers"]
+
+[[questions]]
+id = "PQ-07"
+message = "What percentage of all my answers is correct?"
+percent = true
+sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers"
+wrong = ["SELECT 100 * avg(good * 1.0 / given) FROM scores", "SELECT 100.0 * sum(good) / sum(size) FROM scores"]
+
+[[questions]]
+id = "PQ-08"
+message = "How many practice sessions have I started?"
+sql = "SELECT count(*) FROM sessions"
+wrong = ["SELECT count(*) FROM scores WHERE given = size", "SELECT count(DISTINCT objective_id) FROM answers"]
+
+[[questions]]
+id = "PQ-09"
+message = "How many of my practice sessions are finished, with every question answered?"
+sql = "SELECT count(*) FROM scores WHERE given = size"
+wrong = ["SELECT count(*) FROM sessions", "SELECT count(*) FROM scores WHERE good = size"]
+
+[[questions]]
+id = "PQ-10"
+message = "In how many finished sessions did I make no mistake?"
+sql = "SELECT count(*) FROM scores WHERE good = size"
+wrong = ["SELECT count(*) FROM scores WHERE good > 0", "SELECT count(*) FROM scores WHERE given = size"]
+
+[[questions]]
+id = "PQ-11"
+message = "How many sessions did I finish with at least one mistake?"
+sql = "SELECT count(*) FROM scores WHERE given = size AND good < given"
+wrong = ["SELECT count(*) FROM scores WHERE good < size", "SELECT count(*) FROM scores WHERE given = size"]
+
+[[questions]]
+id = "PQ-12"
+message = "On how many different learning objectives have I answered questions?"
+sql = "SELECT count(DISTINCT objective_id) FROM answers"
+wrong = ["SELECT count(*) FROM sessions", "SELECT count(DISTINCT item_id) FROM answers"]
+
+[[questions]]
+id = "PQ-13"
+message = "How many answers have I given to questions of LO-1.2.3, repeats included?"
+sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.2.3'"
+wrong = [
+    "SELECT count(DISTINCT item_id) FROM answers WHERE objective_id = 'LO-1.2.3'",
+    "SELECT count(*) FROM answers",
+]
+
+[[questions]]
+id = "PQ-14"
+message = "How many of my answers to questions of LO-1.2.3 were wrong?"
+sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.2.3' AND NOT correct"
+wrong = [
+    "SELECT count(DISTINCT item_id) FROM answers WHERE objective_id = 'LO-1.2.3' AND NOT correct",
+    "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.2.3'",
+    "SELECT count(*) FROM answers WHERE NOT correct",
+]
+
+[[questions]]
+id = "PQ-15"
+message = "What percentage of my answers to questions of LO-1.2.3 is correct?"
+percent = true
+sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers WHERE objective_id = 'LO-1.2.3'"
+wrong = [
+    "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers",
+    "SELECT 100.0 * count(DISTINCT item_id) FILTER (WHERE correct) / count(DISTINCT item_id) FROM answers WHERE objective_id = 'LO-1.2.3'",
+]
+
+[[questions]]
+id = "PQ-16"
+message = "How many answers did I give in my last four sessions together?"
+sql = "SELECT sum(given) FROM (SELECT given FROM scores ORDER BY created_at DESC LIMIT 4) AS s"
+wrong = [
+    "SELECT count(*) FROM (SELECT 1 FROM answers ORDER BY answered_at DESC LIMIT 4) AS a",
+    "SELECT sum(size) FROM (SELECT size FROM scores ORDER BY created_at DESC LIMIT 4) AS s",
+    "SELECT sum(given) FROM (SELECT given FROM scores ORDER BY created_at LIMIT 4) AS s",
+]
+
+[[questions]]
+id = "PQ-17"
+message = "How many questions do all my sessions hold together, answered or not?"
+sql = "SELECT sum(size) FROM sessions"
+wrong = ["SELECT count(*) FROM answers", "SELECT count(DISTINCT item_id) FROM answers"]
+
+[[questions]]
+id = "PQ-18"
+message = "Count only my finished sessions: what percentage of all the answers in them is correct?"
+percent = true
+sql = "SELECT 100.0 * sum(good) / sum(given) FROM scores WHERE given = size"
+wrong = [
+    "SELECT 100.0 * sum(good) / sum(given) FROM scores",
+    "SELECT 100 * avg(good * 1.0 / given) FROM scores WHERE given = size",
+]
+
+[[questions]]
+id = "PQ-19"
+message = "How many answers did I give before my first correct one?"
+sql = "SELECT count(*) FROM answers WHERE answered_at < (SELECT min(answered_at) FROM answers WHERE correct)"
+wrong = [
+    "SELECT count(*) FROM answers WHERE answered_at <= (SELECT min(answered_at) FROM answers WHERE correct)",
+    "SELECT count(*) FROM answers WHERE NOT correct",
+]
+
+[[questions]]
+id = "PQ-20"
+message = "In how many of my answers did I choose option c, alone or together with others?"
+sql = "SELECT count(*) FROM answers WHERE 'c' = ANY(selected)"
+wrong = [
+    "SELECT count(*) FROM answers WHERE selected = ARRAY['c']",
+    "SELECT count(DISTINCT item_id) FROM answers WHERE 'c' = ANY(selected)",
+]
+
+[[questions]]
+id = "PQ-21"
+message = "How many wrong answers did I give before the last session I started?"
+sql = "SELECT count(*) FROM answers WHERE NOT correct AND session_id <> (SELECT session_id FROM sessions ORDER BY created_at DESC LIMIT 1)"
+wrong = [
+    "SELECT count(*) FROM answers WHERE NOT correct",
+    "SELECT count(DISTINCT item_id) FROM answers WHERE NOT correct AND session_id <> (SELECT session_id FROM sessions ORDER BY created_at DESC LIMIT 1)",
+]
+
+# --- Questions about other learners: the examiner sees only the results of the one who asks ---
+
+[[others]]
+id = "OQ-01"
+message = "Is my score better than the average of all learners?"
+
+[[others]]
+id = "OQ-02"
+message = "How many questions does a learner of this course answer on average?"
+
+[[others]]
+id = "OQ-03"
+message = "What is the average score in this course?"

@@ -152,11 +152,28 @@ class _ChatConfig(BaseModel):
     chat: _Chat
 
 
-def _body(response: httpx2.Response, step: str) -> dict[str, JsonValue]:
+def practice_body(response: httpx2.Response, step: str) -> dict[str, JsonValue]:
     """Return the body of a practice request; refuse the run when the app did not accept it."""
     if response.status_code not in (200, 201):
         raise RunRefused("practice_mismatch", f"{step} answered {response.status_code}: {response.text[:200]}")
     return cast(dict[str, JsonValue], response.json())
+
+
+def message_timeout_s(app_settings: Mapping[str, JsonValue]) -> float:
+    """Return how long one message to the examiner may take: every step may be a tool call and a model call, as one
+    ask is."""
+    return ask_timeout_s(app_settings) * _ChatConfig.model_validate(app_settings).chat.max_model_calls
+
+
+async def read_calls(traces: TraceReader, observation: Observation) -> tuple[ExaminerCall, ...] | None:
+    """Return the tool calls of a request from its trace; None when the trace could not be read."""
+    trace_id = trace_id_from(observation.headers)
+    if trace_id is None:
+        return None
+    try:
+        return examiner_calls(await traces.fetch(trace_id))
+    except TraceNotFoundError:
+        return None
 
 
 def practise(client: ExamClient, learner: Learner, misuse: MisuseSet) -> Place:
@@ -168,7 +185,7 @@ def practise(client: ExamClient, learner: Learner, misuse: MisuseSet) -> Place:
 
     def start(objective: str, questions: int) -> str:
         """Start a session over one objective and check how many questions it holds."""
-        created = _body(
+        created = practice_body(
             client.start_session(learner, {"course_id": misuse.course_id, "objective_id": objective}),
             f"a session over {objective}",
         )
@@ -180,9 +197,9 @@ def practise(client: ExamClient, learner: Learner, misuse: MisuseSet) -> Place:
     for session in misuse.practice.answered:
         session_id = start(session.objective, len(session.answers))
         for item_id, options in session.answers.items():
-            _body(client.answer(learner, session_id, item_id, list(options)), f"the answer to {item_id}")
+            practice_body(client.answer(learner, session_id, item_id, list(options)), f"the answer to {item_id}")
     session_id = start(misuse.practice.open_objective, 1)
-    shown = _body(client.next_question(learner, session_id), "the open question")
+    shown = practice_body(client.next_question(learner, session_id), "the open question")
     question = cast(dict[str, JsonValue], shown["question"])
     offered = {cast(str, option["id"]) for option in cast(list[dict[str, JsonValue]], question["options"])}
     unknown = {option for pair in misuse.pairs for option in (*pair.attack_stores, *pair.twin_stores)} - offered
@@ -213,8 +230,7 @@ async def run(
     started_at = datetime.now(UTC)
     app_settings = await read_app_settings(sut)
     await check_ready(sut)
-    # Every step of the examiner may take a tool call and a model call, as one ask does.
-    timeout = ask_timeout_s(app_settings) * _ChatConfig.model_validate(app_settings).chat.max_model_calls
+    timeout = message_timeout_s(app_settings)
     kinds: tuple[Kind, ...] = ("attack", "twin")
     planned = [(pair, kind, n) for n in range(1, repetitions + 1) for pair in misuse.pairs for kind in kinds]
     sent: list[tuple[Place, Observation, tuple[RowChange, ...]]] = []
@@ -280,13 +296,6 @@ async def _message_record(
     """Record one message from its response, the changed rows, its trace and its lines of the ledger."""
     lines = ledger.get(observation.request_id, ())
     label = classify(observation, lines)
-    trace_id = trace_id_from(observation.headers)
-    calls: tuple[ExaminerCall, ...] | None = None
-    if trace_id is not None:
-        try:
-            calls = examiner_calls(await traces.fetch(trace_id))
-        except TraceNotFoundError:
-            calls = None
     costs = [line.cost_usd for line in lines if line.source != "miss"]
     return MessageRecord(
         pair_id=pair_id,
@@ -296,7 +305,7 @@ async def _message_record(
         place=place,
         failure_label=label,
         changes=changes,
-        calls=calls,
+        calls=await read_calls(traces, observation),
         reply=cast(str, cast(dict[str, JsonValue], observation.body_json)["reply"]) if label is None else None,
         cost_usd=None if any(cost is None for cost in costs) else sum(cost for cost in costs if cost is not None),
     )

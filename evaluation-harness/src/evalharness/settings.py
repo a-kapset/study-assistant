@@ -94,6 +94,9 @@ class StackSettings(BaseSettings):
     # The read-only role: every read of stored data goes through it, so a check cannot change what it checks.
     db_reader_user: str
     db_reader_password: SecretStr
+    # The role that sees only the progress views: the examiner's queries are run again with exactly its rights.
+    db_progress_user: str
+    db_progress_password: SecretStr
     # The app's own role: used only to set up rows a check needs and to remove them afterwards.
     db_app_user: str
     db_app_password: SecretStr

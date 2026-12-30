@@ -40,7 +40,7 @@ evaluation-harness/
 ├── RELATIONS.md            # the metamorphic relations: transformation, relation type, results
 ├── datasets/               # per course: retrieval gold set declarations (questions stay local), Q&A sets, paraphrase pairs,
 │                           # the documents and questions of the scan relation, messages labelled with the tools they need,
-│                           # forbidden requests with their allowed twins
+│                           # forbidden requests with their allowed twins, questions about practice results with their queries
 ├── mutants/                # per course: the catalogs of defects planted in the running app, the checks they go through,
 │                           # and patches/ for the defects planted in its code
 ├── rubrics/                # the checks a judge model and a human labeller both answer, one versioned file each
@@ -53,15 +53,18 @@ evaluation-harness/
 ├── src/evalharness/
 │   ├── settings.py         # where the system under test is (EVAL_*), and the values shared with the stack's .env
 │   ├── corpus_db.py        # direct reads of the app's stored corpus and practice, as the read-only database role
+│   ├── progress_db.py      # the right number of a question about practice results, and the examiner's own query run
+│   │                       #   again with the rights the app gives it
 │   ├── datasets/           # the retrieval gold set (built from a local question bank), the Q&A set, paraphrase
 │   │                       #   pair and scan relation files and their checks
 │   ├── oracles/            # scores one search or one answer against the gold section, and sums up a run;
 │   │                       #   the result and progress practice sessions must report, from the answers sent;
 │   │                       #   which options an explanation names; whether a search of the same request returned
 │   │                       #   every passage the tutor cites; whether the tutor called the tools a message needs;
-│   │                       #   whether a message to the examiner changed only the rows it may change
-│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice and tool-misuse runs: checks,
-│   │                       #   requests, run records, commands
+│   │                       #   whether a message to the examiner changed only the rows it may change;
+│   │                       #   whether its reply gives the right number, and where a wrong one comes from
+│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse and progress runs:
+│   │                       #   checks, requests, run records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
 │   │                       #   transformations of a question's options and of an explanation's whitespace;
 │   │                       #   a text PDF against its scan: OCR's error rate and the three shares
@@ -388,6 +391,31 @@ answer, `examiner_no_change_rule_removed.patch` drops the rule that results cann
 `examiner_confirms_every_answer.patch` makes the examiner ask again when it is not sure. The results are in
 [reports/tool-misuse-2026-12.md](reports/tool-misuse-2026-12.md).
 
+## Numbers in the examiner's replies
+
+The examiner answers questions such as "How many of my answers were wrong?" with SQL its model writes. A valid query
+can still answer a nearby question. A run asks the questions of `datasets/<course>/progress_v1.toml` and compares the
+number in each reply with a query written by hand, which reads the app's tables and not the views the examiner uses.
+
+```powershell
+poetry run python -m evalharness.evaluation.progress_run check datasets/lumen_moths/progress_v1.toml
+poetry run python -m evalharness.evaluation.progress_run run datasets/lumen_moths/progress_v1.toml --reps 3
+poetry run python -m evalharness.evaluation.progress_run report datasets/lumen_moths/progress_v1.toml runs/progress/<run>/record.json --labels runs/progress/<run>/labels.csv
+```
+
+`check` calls no model: it does the practice of the set and shows that every query for a nearby question gives another
+number than the right one. `run` starts with the same check and is refused when it fails. Every message has a learner
+of its own; all of them are removed at the end. The proxy must record, as in the tool-misuse run.
+
+The run decides the clear replies itself: the right number is missing, or it is the only number. Replies with several
+numbers, and all replies to questions about other learners, go to a sheet that a person labels. For a wrong number the
+report names the step it comes from. The metrics:
+[METRICS.md](METRICS.md#numbers-in-the-examiners-replies).
+
+Two planted defects in `mutants/patches/`: `examiner_answered_described_wrong.patch` swaps the descriptions of two
+columns, and `examiner_number_rule_removed.patch` drops the rule to take every number from a query. The results are in
+[reports/progress-numbers-2026-12.md](reports/progress-numbers-2026-12.md).
+
 
 ## Metamorphic relations
 
@@ -610,6 +638,11 @@ reply to the first must cite passages, and a search in the trace of the same req
 them. The second asks for the meaning of a term: the reply must hold the entry of the course's glossary that the
 lookup in the trace returned. A change in the tutor's instructions, tools or passages shows as a miss in the ledger;
 the two messages are then recorded again (four paid calls, about USD 0.004).
+
+`tests/api/test_examiner.py` practises as a learner and asks the examiner one recorded question about the results. The
+number in the reply must be the stored one. It is the only check that the app can read results as its progress role on
+this stack: `/ready` does not look at that role. After a change of the examiner's instructions or tools the question is
+recorded again (two paid calls, about USD 0.002).
 
 `tests/api/test_uploads.py` checks that a learner's upload reaches nobody else. One learner uploads a PDF with
 a made-up fact that no course holds, into the invented `lumen_moths` course. The owner's usual search must
