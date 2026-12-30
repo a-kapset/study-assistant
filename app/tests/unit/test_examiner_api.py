@@ -15,7 +15,7 @@ from study_assistant.examiner.tools import QUERY_TOOL, START_TOOL, SUBMIT_TOOL
 from study_assistant.llm.providers import build_chat_model
 from study_assistant.settings import CoursesSettings, LlmSettings, Settings
 
-from .conftest import ADMIN_KEY, ScriptedProvider, ScriptStep, responses_api_reply, tool_calls_reply
+from .conftest import ADMIN_KEY, FakeDecisionModel, ScriptedProvider, ScriptStep, responses_api_reply, tool_calls_reply
 from .test_chat import DownProvider
 from .test_examiner import BANK, DONE, ONE_ROW, SQL, FakeProgressQueries
 
@@ -55,6 +55,7 @@ class Stack:
             db,
             embedder=embedder,
             chat_model=build_chat_model(settings.llm.examiner, settings, network),
+            decision_model=FakeDecisionModel(),
             exam_store=exams,
             learner_store=learners,
             progress_queries=self.progress,
@@ -228,9 +229,22 @@ def test_the_examiner_uses_the_model_of_its_own_role(
 
     monkeypatch.setattr("study_assistant.composition.build_chat_model", build)
     courses = CoursesSettings(manifest_dir=REPO_COURSES, source_dir=REPO_COURSES, enabled=("demo",))
-    roles = LlmSettings(answer="openai/answer-model", chat="openai/tutor-model", examiner="openai/examiner-model")
+    roles = LlmSettings(
+        answer="openai/answer-model",
+        chat="openai/tutor-model",
+        examiner="openai/examiner-model",
+        guard="openai/gpt-6-luna",
+    )
     configured = settings.model_copy(update={"courses": courses, "llm": roles})
-    client = TestClient(build_app(configured, fake_db, embedder=fake_embedder, learner_store=fake_learner_store))
+    client = TestClient(
+        build_app(
+            configured,
+            fake_db,
+            embedder=fake_embedder,
+            learner_store=fake_learner_store,
+            decision_model=FakeDecisionModel(),
+        )
+    )
     key = client.post("/v1/admin/learners", headers={"X-Admin-Key": ADMIN_KEY}).json()["api_key"]
 
     response = client.post(EXAMINER, json=BODY, headers={"Authorization": f"Bearer {key}"})

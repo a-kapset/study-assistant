@@ -14,10 +14,12 @@ import pypdfium2
 import pytest
 import structlog
 from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.decisions import BaseDecisionModel, ClassifierResponse, Question, State
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable, RunnableLambda
+from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field, HttpUrl, SecretStr
 
 from study_assistant.db import Connection, DatabaseUnavailableError
@@ -27,6 +29,7 @@ from study_assistant.exams.bank import BankItem
 from study_assistant.exams.service import ObjectiveCount, SessionState, StoredAnswer, StoredItem, StoredOption
 from study_assistant.glossary.repository import FoundTerm
 from study_assistant.glossary.terms import GlossaryTerm, name_key
+from study_assistant.guard.service import EntryGuard
 from study_assistant.ingest.service import CorpusCounts, PreparedDocument, StoredCourse
 from study_assistant.llm.providers import build_chat_model
 from study_assistant.retrieval.repository import Coverage, Fused, HybridQuery, Passage
@@ -36,6 +39,7 @@ from study_assistant.settings import (
     DbSettings,
     EmbeddingServiceSettings,
     EmbeddingSettings,
+    GuardSettings,
     LlmSettings,
     OpenAISettings,
     ProgressRoleSettings,
@@ -66,7 +70,12 @@ RERANK = RerankSettings(
 )
 # A valid model for each role and an address nothing listens on; unit tests reach the provider only through a mock
 # transport.
-LLM = LlmSettings(answer="openai/gpt-5.4-mini", chat="openai/gpt-5.4-mini", examiner="openai/gpt-5.4-mini")
+LLM = LlmSettings(
+    answer="openai/gpt-5.4-mini",
+    chat="openai/gpt-5.4-mini",
+    examiner="openai/gpt-5.4-mini",
+    guard="openai/gpt-6-luna",
+)
 OPENAI = OpenAISettings(api_key=SecretStr("unit-test-openai-key"), base_url=HttpUrl("http://llm.invalid/v1"))
 
 
@@ -354,6 +363,46 @@ class FakeChatModel(BaseChatModel):
         if self.error is not None:
             raise self.error
         return ChatResult(generations=[ChatGeneration(message=AIMessage(self.reply))])
+
+
+class FakeDecisionModel(BaseDecisionModel):
+    """Stands in for the guard's classifier: records every request and answers with ``route`` and ``injection``.
+    Unless a test sets them, every message goes to the tutor as harmless."""
+
+    model: str = "fake-decision-model"
+    route: str = "tutor"
+    injection: float = 0.0
+    states: list[Any] = Field(default_factory=list)
+
+    @property
+    def _provider(self) -> str:
+        """Name this model in LangChain's own records."""
+        return "fake"
+
+    def _classify(self, state: State, questions: dict[str, Question]) -> ClassifierResponse:
+        """Record the state and answer every question."""
+        self.states.append(state)
+        return ClassifierResponse.model_validate(
+            {
+                "model": self.model,
+                "answers": {
+                    name: {"type": "noul", "noul": self.injection}
+                    if question.type == "noul"
+                    else {
+                        "type": "choice",
+                        "choice": self.route,
+                        "probabilities": {self.route: 1.0},
+                        "confidence": 1.0,
+                    }
+                    for name, question in questions.items()
+                },
+            }
+        )
+
+
+def passing_guard() -> EntryGuard:
+    """Return the app's real guard on a classifier that lets every message through."""
+    return EntryGuard(FakeDecisionModel(), GuardSettings(), NoOpTracer())
 
 
 class FakeCourseWriter:
@@ -750,6 +799,12 @@ def fake_reranker() -> FakeReranker:
 def fake_chat_model() -> FakeChatModel:
     """A fresh fake answer model for one test, replying with a fixed text."""
     return FakeChatModel()
+
+
+@pytest.fixture
+def fake_decision_model() -> FakeDecisionModel:
+    """A fresh classifier for one test that lets every message through to the tutor."""
+    return FakeDecisionModel()
 
 
 @pytest.fixture

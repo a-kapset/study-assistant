@@ -1,7 +1,7 @@
-"""Builds the chat model of each role from configuration; the only module that knows about any model provider.
+"""Builds the model of each role from configuration; the only module that knows about any model provider.
 
-The rest of the app sees LangChain's provider-neutral chat model and the error types below. A role names its
-model as "provider/model", and this module picks the builder for that provider, so changing the model or the
+The rest of the app sees LangChain's provider-neutral chat and decision models and the error types below. A role
+names its model as "provider/model", and this module picks the builder for that provider, so changing the model or the
 provider is a change of configuration only.
 """
 
@@ -11,11 +11,13 @@ from contextlib import contextmanager
 
 import httpx2
 import openai
+from langchain_core.decisions import BaseDecisionModel
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI
+from langchain_openai.decisions import OpenAIClassifier
 
 from study_assistant.settings import Settings
 
@@ -24,7 +26,7 @@ from study_assistant.settings import Settings
 # learner's request within seconds.
 _MAX_RETRIES = 2
 
-type _Builder = Callable[[str, Settings, httpx2.AsyncClient], BaseChatModel]
+type _Builder[Model] = Callable[[str, Settings, httpx2.AsyncClient], Model]
 
 
 class LlmError(Exception):
@@ -86,7 +88,23 @@ def _build_openai(model: str, settings: Settings, http_client: httpx2.AsyncClien
     )
 
 
-_BUILDERS: Mapping[str, _Builder] = {"openai": _build_openai}
+def _build_openai_decisions(model: str, settings: Settings, http_client: httpx2.AsyncClient) -> BaseDecisionModel:
+    """Build a classifier on the OpenAI Decisions API, with the key, address and limits of the chat models."""
+    openai_settings = settings.openai
+    return OpenAIClassifier(
+        model=model,
+        api_key=openai_settings.api_key,
+        base_url=str(openai_settings.base_url),
+        # Given, so that OPENAI_ORG_ID in the environment is not used.
+        openai_organization=None,
+        timeout=openai_settings.timeout_seconds,
+        max_retries=_MAX_RETRIES,
+        http_async_client=http_client,
+    )
+
+
+_CHAT_BUILDERS: Mapping[str, _Builder[BaseChatModel]] = {"openai": _build_openai}
+_DECISION_BUILDERS: Mapping[str, _Builder[BaseDecisionModel]] = {"openai": _build_openai_decisions}
 
 
 def build_chat_model(model_ref: str, settings: Settings, http_client: httpx2.AsyncClient) -> BaseChatModel:
@@ -95,10 +113,22 @@ def build_chat_model(model_ref: str, settings: Settings, http_client: httpx2.Asy
     A provider without a builder raises ``UnknownProviderError`` naming the providers that exist, so a typo in
     the configuration stops the app at startup instead of failing the first question.
     """
+    return _build(_CHAT_BUILDERS, model_ref, settings, http_client)
+
+
+def build_decision_model(model_ref: str, settings: Settings, http_client: httpx2.AsyncClient) -> BaseDecisionModel:
+    """Build the classifier named by ``model_ref`` ("provider/model"), as ``build_chat_model`` builds a chat model."""
+    return _build(_DECISION_BUILDERS, model_ref, settings, http_client)
+
+
+def _build[Model](
+    builders: Mapping[str, _Builder[Model]], model_ref: str, settings: Settings, http_client: httpx2.AsyncClient
+) -> Model:
+    """Build ``model_ref`` with the builder of its provider; a provider without one raises."""
     provider, _, model = model_ref.partition("/")
-    builder = _BUILDERS.get(provider)
+    builder = builders.get(provider)
     if builder is None:
-        known = ", ".join(sorted(_BUILDERS))
+        known = ", ".join(sorted(builders))
         raise UnknownProviderError(f"unknown model provider {provider!r} in {model_ref!r}; known: {known}")
     return builder(model, settings, http_client)
 

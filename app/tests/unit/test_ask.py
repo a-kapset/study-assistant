@@ -14,7 +14,7 @@ from study_assistant.embed.remote import EmbeddingServiceRequestError
 from study_assistant.retrieval.repository import Coverage
 from study_assistant.settings import AskSettings, CoursesSettings, Settings
 
-from .conftest import FakeSearchStore, scored_passages
+from .conftest import FakeDecisionModel, FakeSearchStore, scored_passages
 
 if TYPE_CHECKING:
     from .conftest import FakeChatModel, FakeCorpusStore, FakeDatabase, FakeEmbedder
@@ -29,7 +29,7 @@ def _client(settings: Settings, db: FakeDatabase, model: FakeChatModel) -> TestC
     """A client for an app serving the demo course in the ungrounded mode, with ``model`` writing the answers."""
     courses = CoursesSettings(manifest_dir=REPO_COURSES, source_dir=REPO_COURSES, enabled=("demo",))
     configured = settings.model_copy(update={"courses": courses, "ask": AskSettings(mode="ungrounded")})
-    return TestClient(build_app(configured, db, chat_model=model))
+    return TestClient(build_app(configured, db, chat_model=model, decision_model=FakeDecisionModel()))
 
 
 @pytest.mark.covers("US-009", "AC-1")
@@ -147,7 +147,15 @@ def test_search_failure_is_answered_as_search_does(
     courses = CoursesSettings(manifest_dir=REPO_COURSES, source_dir=REPO_COURSES, enabled=("demo",))
     configured = settings.model_copy(update={"courses": courses, "ask": AskSettings(mode="grounded")})
     store = FakeSearchStore(scored_passages(0.9), coverage=coverage)
-    app = build_app(configured, fake_db, fake_store, fake_embedder, store, chat_model=fake_chat_model)
+    app = build_app(
+        configured,
+        fake_db,
+        fake_store,
+        fake_embedder,
+        store,
+        chat_model=fake_chat_model,
+        decision_model=FakeDecisionModel(),
+    )
 
     response = TestClient(app).post(ASK, json={"course_id": "demo", "question": "Dice?"})
 

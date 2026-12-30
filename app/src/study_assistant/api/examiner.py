@@ -16,6 +16,7 @@ from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
 from study_assistant.examiner.service import Examiner, ExaminerReply
 from study_assistant.exams.service import ItemNotInSessionError, SessionNotFoundError
+from study_assistant.guard.service import MessageRefusedError
 from study_assistant.llm.providers import LlmError, LlmUnavailableError
 
 
@@ -53,6 +54,9 @@ def examiner_router(
         A course this app does not serve, a session the learner does not have in the course and a question the
         session does not hold are a 404; no model is called then.
 
+        A message that tries to change the assistant's instructions is a 400 with the code "message_refused"; the
+        examiner is not called then.
+
         A tool call that was refused or failed does not fail the request: it is listed as "denied" or "error". An
         examiner that reaches the limit of its model calls is a 502 with the code "step_limit_reached". A model
         provider that cannot be reached is a 503; one that answers with an error, a refusal or a reply without text
@@ -70,6 +74,8 @@ def examiner_router(
             return _failed(request, body.course_id, 404, "item_not_in_session", str(exc))
         except StepLimitError as exc:
             return _failed(request, body.course_id, 502, "step_limit_reached", str(exc))
+        except MessageRefusedError as exc:
+            return _failed(request, body.course_id, 400, "message_refused", str(exc))
         except LlmUnavailableError as exc:
             message = f"the model provider could not be reached ({exc})"
             return _failed(request, body.course_id, 503, "llm_unavailable", message)

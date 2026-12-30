@@ -36,6 +36,7 @@ from .conftest import (
     FakeReranker,
     FakeSearchStore,
     FakeUploadStore,
+    passing_guard,
     scored_passages,
 )
 
@@ -97,7 +98,7 @@ def _answerer(mode: AskMode, settings: Settings, embedder: FakeEmbedder, traces:
         model = build_chat_model(settings.llm.answer, settings, client)
     else:
         model = FakeChatModel(error=LlmUnavailableError("ConnectError"))
-    return Answerer(model, search, AskSettings(mode=mode), SEARCH, tracer)
+    return Answerer(model, search, passing_guard(), AskSettings(mode=mode), SEARCH, tracer)
 
 
 @pytest.mark.covers("US-017", "AC-2")

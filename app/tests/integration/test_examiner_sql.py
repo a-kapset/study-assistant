@@ -20,6 +20,7 @@ from ..unit.conftest import (
     LLM,
     OPENAI,
     RERANK,
+    FakeDecisionModel,
     ScriptedProvider,
     ScriptStep,
     responses_api_reply,
@@ -64,7 +65,9 @@ async def test_the_apps_examiner_queries_as_the_role_of_the_progress_views(
         admin=AdminSettings(api_key=SecretStr(ADMIN_KEY)),
     )
     provider = ScriptedProvider(DONE)
-    app = build_app(settings, embedder=embedder, chat_model=provider.model(settings))
+    app = build_app(
+        settings, embedder=embedder, chat_model=provider.model(settings), decision_model=FakeDecisionModel()
+    )
 
     async with (
         app.router.lifespan_context(app),
@@ -97,4 +100,4 @@ async def test_the_apps_examiner_queries_as_the_role_of_the_progress_views(
     statuses = [call["status"] for call in reply["tool_calls"]]
     assert statuses == ["denied", "ok"], f"the table and the view were answered {statuses}"
     shown = tool_outputs(provider.requests[-1])[-1]
-    assert shown.endswith("[1]"), f"the learner has one answer, the view gave {shown!r}"
+    assert shown.endswith("\n[1]\n</rows>"), f"the learner has one answer, the view gave {shown!r}"

@@ -39,6 +39,7 @@ ANSWER_MODEL = "openai/gpt-5.4-mini"
 # Another model than the answer model, so a value read into the wrong role shows.
 CHAT_MODEL = "openai/gpt-5.4"
 EXAMINER_MODEL = "openai/gpt-5.4-nano"
+GUARD_MODEL = "openai/gpt-6-luna"
 RERANK_ENV = {
     "APP_RERANK__MODEL": "cross-encoder/ms-marco-MiniLM-L6-v2",
     "APP_RERANK__REVISION": "233902d25c440f23af6f7d6e94d2946bac0bee0a",
@@ -67,6 +68,7 @@ def _set_app_server_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_LLM__ANSWER", ANSWER_MODEL)
     monkeypatch.setenv("APP_LLM__CHAT", CHAT_MODEL)
     monkeypatch.setenv("APP_LLM__EXAMINER", EXAMINER_MODEL)
+    monkeypatch.setenv("APP_LLM__GUARD", GUARD_MODEL)
     monkeypatch.setenv("APP_PROGRESS_ROLE__PASSWORD", "progress-password-from-env")
     monkeypatch.setenv("APP_OPENAI__API_KEY", "openai-key-from-env")
 
@@ -104,8 +106,10 @@ def test_settings_are_read_from_app_variables(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("APP_LLM__ANSWER", ANSWER_MODEL)
     monkeypatch.setenv("APP_LLM__CHAT", CHAT_MODEL)
     monkeypatch.setenv("APP_LLM__EXAMINER", EXAMINER_MODEL)
+    monkeypatch.setenv("APP_LLM__GUARD", GUARD_MODEL)
     monkeypatch.setenv("APP_PROGRESS_ROLE__PASSWORD", "progress-password-from-env")
     monkeypatch.setenv("APP_CHAT__MAX_MODEL_CALLS", "7")
+    monkeypatch.setenv("APP_GUARD__INJECTION_THRESHOLD", "0.7")
     monkeypatch.setenv("APP_OPENAI__API_KEY", "openai-key-from-env")
     monkeypatch.setenv("APP_OPENAI__BASE_URL", "http://llm-proxy:8090/v1")
     monkeypatch.setenv("APP_OPENAI__TIMEOUT_SECONDS", "20")
@@ -128,9 +132,10 @@ def test_settings_are_read_from_app_variables(monkeypatch: pytest.MonkeyPatch) -
         timeout_seconds=7,
     )
     assert settings.search.rerank is True
-    assert settings.llm == LlmSettings(answer=ANSWER_MODEL, chat=CHAT_MODEL, examiner=EXAMINER_MODEL)
+    assert settings.llm == LlmSettings(answer=ANSWER_MODEL, chat=CHAT_MODEL, examiner=EXAMINER_MODEL, guard=GUARD_MODEL)
     assert settings.progress_role.password.get_secret_value() == "progress-password-from-env"
     assert settings.chat.max_model_calls == 7
+    assert settings.guard.injection_threshold == 0.7
     assert settings.openai == OpenAISettings(
         api_key=SecretStr("openai-key-from-env"), base_url=HttpUrl("http://llm-proxy:8090/v1"), timeout_seconds=20
     )
@@ -417,7 +422,7 @@ def test_embedding_service_timeout_must_be_positive_and_at_most_five_minutes(tim
 
 
 @pytest.mark.covers("US-009", "AC-2")
-@pytest.mark.parametrize("role", ["answer", "chat", "examiner"])
+@pytest.mark.parametrize("role", ["answer", "chat", "examiner", "guard"])
 @pytest.mark.parametrize("model", ["gpt-5.4-mini", "openai/", "/gpt-5.4-mini", "OpenAI/gpt-5.4-mini", "openai/gpt 5"])
 def test_the_model_of_a_role_must_be_provider_slash_model(model: str, role: str) -> None:
     """Gives one role a model without a provider, without a model name, with a capital in the provider or with a space,
@@ -427,7 +432,7 @@ def test_the_model_of_a_role_must_be_provider_slash_model(model: str, role: str)
     with a space would reach the provider and fail only at the first question.
     """
     with pytest.raises(ValidationError, match=role) as error:
-        valid = {"answer": ANSWER_MODEL, "chat": CHAT_MODEL, "examiner": EXAMINER_MODEL}
+        valid = {"answer": ANSWER_MODEL, "chat": CHAT_MODEL, "examiner": EXAMINER_MODEL, "guard": GUARD_MODEL}
         LlmSettings.model_validate(valid | {role: model})
 
     assert error.value.error_count() == 1, f"{model!r} should be refused only for its format: {error.value}"

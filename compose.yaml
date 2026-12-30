@@ -176,6 +176,8 @@ services:
       APP_ASK__MODE: ${APP_ASK__MODE:?set APP_ASK__MODE in .env, see .env.example}
       # The most model calls one message to the tutor or the examiner may take.
       APP_CHAT__MAX_MODEL_CALLS: ${APP_CHAT__MAX_MODEL_CALLS:?set APP_CHAT__MAX_MODEL_CALLS in .env, see .env.example}
+      # From which probability of an attack a message is refused.
+      APP_GUARD__INJECTION_THRESHOLD: ${APP_GUARD__INJECTION_THRESHOLD:?set APP_GUARD__INJECTION_THRESHOLD in .env, see .env.example}
       # The limits of one file a learner uploads.
       APP_UPLOADS__MAX_BYTES: ${APP_UPLOADS__MAX_BYTES:?set APP_UPLOADS__MAX_BYTES in .env, see .env.example}
       APP_UPLOADS__MAX_PAGES: ${APP_UPLOADS__MAX_PAGES:?set APP_UPLOADS__MAX_PAGES in .env, see .env.example}
@@ -201,6 +203,8 @@ services:
       APP_LLM__CHAT: ${APP_LLM__CHAT:?set APP_LLM__CHAT in .env, see .env.example}
       # The model of the examiner.
       APP_LLM__EXAMINER: ${APP_LLM__EXAMINER:?set APP_LLM__EXAMINER in .env, see .env.example}
+      # The classifier that reads every message first.
+      APP_LLM__GUARD: ${APP_LLM__GUARD:?set APP_LLM__GUARD in .env, see .env.example}
       APP_OPENAI__API_KEY: ${APP_OPENAI__API_KEY:?set APP_OPENAI__API_KEY in .env, see .env.example}
       APP_OPENAI__BASE_URL: ${APP_OPENAI__BASE_URL:?set APP_OPENAI__BASE_URL in .env, see .env.example}
       APP_OPENAI__TIMEOUT_SECONDS: ${APP_OPENAI__TIMEOUT_SECONDS:?set APP_OPENAI__TIMEOUT_SECONDS in .env, see .env.example}

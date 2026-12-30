@@ -16,6 +16,7 @@ from study_assistant.tutor.tools import SEARCH_TOOL
 from .conftest import (
     ADMIN_KEY,
     PASSAGE,
+    FakeDecisionModel,
     FakeSearchStore,
     ScriptedProvider,
     json_reply,
@@ -65,6 +66,7 @@ def _client(
         embedder=embedder,
         search_store=store,
         chat_model=provider.model(settings),
+        decision_model=FakeDecisionModel(),
         learner_store=learners,
     )
     return TestClient(app)
@@ -199,9 +201,16 @@ def test_the_tutor_uses_the_model_of_its_own_role(
 
     monkeypatch.setattr("study_assistant.composition.build_chat_model", build)
     courses = CoursesSettings(manifest_dir=REPO_COURSES, source_dir=REPO_COURSES, enabled=("demo",))
-    roles = LlmSettings(answer="openai/answer-model", chat="openai/tutor-model", examiner="openai/examiner-model")
+    roles = LlmSettings(
+        answer="openai/answer-model",
+        chat="openai/tutor-model",
+        examiner="openai/examiner-model",
+        guard="openai/gpt-6-luna",
+    )
     configured = settings.model_copy(update={"courses": courses, "llm": roles})
-    client = TestClient(build_app(configured, fake_db, embedder=fake_embedder, search_store=store))
+    client = TestClient(
+        build_app(configured, fake_db, embedder=fake_embedder, search_store=store, decision_model=FakeDecisionModel())
+    )
 
     response = client.post(CHAT, json=BODY)
 

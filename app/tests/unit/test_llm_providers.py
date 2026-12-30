@@ -63,7 +63,14 @@ def test_unknown_provider_stops_startup_naming_the_known_ones(settings: Settings
     every question to a model nobody chose.
     """
     configured = settings.model_copy(
-        update={"llm": LlmSettings(answer="mistral/large", chat="openai/gpt-5.4-mini", examiner="openai/gpt-5.4-mini")}
+        update={
+            "llm": LlmSettings(
+                answer="mistral/large",
+                chat="openai/gpt-5.4-mini",
+                examiner="openai/gpt-5.4-mini",
+                guard="openai/gpt-6-luna",
+            )
+        }
     )
 
     with pytest.raises(UnknownProviderError) as error:

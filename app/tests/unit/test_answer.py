@@ -29,6 +29,7 @@ from .conftest import (
     FakeReranker,
     FakeSearchStore,
     ScriptedProvider,
+    passing_guard,
     responses_api_reply,
     scored_passages,
     two_part_reply,
@@ -88,13 +89,13 @@ def _grounded(settings: Settings, embedder: FakeEmbedder, provider: Provider, pa
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(provider.handle))
     model = build_chat_model(settings.llm.answer, settings, client)
     search = CourseSearch(FakeSearchStore(passages), embedder, NoOpTracer(), strategy="vector", window=10)
-    return Answerer(model, search, AskSettings(mode="grounded"), SEARCH, NoOpTracer())
+    return Answerer(model, search, passing_guard(), AskSettings(mode="grounded"), SEARCH, NoOpTracer())
 
 
 def _ungrounded(model: BaseChatModel, embedder: FakeEmbedder, store: FakeSearchStore | None = None) -> Answerer:
     """An ungrounded answerer on ``model``; its search runs over ``store`` if it ever runs."""
     search = CourseSearch(store or FakeSearchStore(_passages()), embedder, NoOpTracer(), strategy="vector", window=10)
-    return Answerer(model, search, AskSettings(mode="ungrounded"), SEARCH, NoOpTracer())
+    return Answerer(model, search, passing_guard(), AskSettings(mode="ungrounded"), SEARCH, NoOpTracer())
 
 
 def _demo() -> CourseManifest:
@@ -351,7 +352,7 @@ async def test_a_search_ranked_by_words_only_is_declined_without_calling_the_mod
     by_words = [replace(passage, score=None) for passage in _passages()]
     store = FakeSearchStore(_passages(), by_words=by_words)
     search = CourseSearch(store, fake_embedder, NoOpTracer(), strategy="vector", window=10)
-    answerer = Answerer(model, search, AskSettings(mode="grounded"), SEARCH, NoOpTracer())
+    answerer = Answerer(model, search, passing_guard(), AskSettings(mode="grounded"), SEARCH, NoOpTracer())
 
     answer = await answerer.answer(_demo(), QUESTION)
 
@@ -380,7 +381,7 @@ async def test_a_search_that_lost_only_the_reranker_is_answered_from_the_strateg
     search = CourseSearch(
         FakeSearchStore(passages), fake_embedder, NoOpTracer(), strategy="vector", window=10, reranker=reranker
     )
-    answerer = Answerer(model, search, AskSettings(mode="grounded"), SEARCH, NoOpTracer())
+    answerer = Answerer(model, search, passing_guard(), AskSettings(mode="grounded"), SEARCH, NoOpTracer())
 
     answer = await answerer.answer(_demo(), QUESTION)
 

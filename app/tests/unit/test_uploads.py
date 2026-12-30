@@ -26,7 +26,14 @@ from study_assistant.uploads.service import (
 )
 
 from ..pdf_files import encrypted_pdf_bytes, pdf_bytes
-from .conftest import FakeLearnerStore, FakePageReader, FakeSearchStore, FakeUploadStore, scored_passages
+from .conftest import (
+    FakeDecisionModel,
+    FakeLearnerStore,
+    FakePageReader,
+    FakeSearchStore,
+    FakeUploadStore,
+    scored_passages,
+)
 
 if TYPE_CHECKING:
     from .conftest import FakeChatModel, FakeDatabase, FakeEmbedder
@@ -72,6 +79,7 @@ class Stack:
             embedder=embedder,
             search_store=search,
             chat_model=model,
+            decision_model=FakeDecisionModel(),
             learner_store=FakeLearnerStore(),
             upload_store=uploads,
             page_reader=self.reader,

@@ -32,6 +32,7 @@ from study_assistant.exams.service import (
     SessionNotFoundError,
     question_of,
 )
+from study_assistant.guard.service import EntryGuard, Verdict
 from study_assistant.llm.providers import final_text
 from study_assistant.settings import ChatSettings
 from study_assistant.tracing import stage_span
@@ -71,11 +72,13 @@ class Examiner:
         model: BaseChatModel,
         exams: ExamService,
         progress: ProgressQueries,
+        guard: EntryGuard,
         chat: ChatSettings,
         tracer: Tracer,
     ) -> None:
         """Build one agent per course, because the instructions name the course; nothing is sent yet."""
         self._exams = exams
+        self._guard = guard
         self._tracer = tracer
         self._max_model_calls = chat.max_model_calls
         tools = [*practice_tools(exams), query_tool(progress)]
@@ -101,6 +104,7 @@ class Examiner:
         message: str,
         session_id: UUID | None = None,
         item_id: str | None = None,
+        verdict: Verdict | None = None,
     ) -> ExaminerReply:
         """Return the examiner's reply to ``message``.
 
@@ -110,10 +114,14 @@ class Examiner:
         does not hold ``ItemNotInSessionError``; no model is called then.
 
         A run that uses up its model calls raises ``StepLimitError``; a failed model call or a reply without text
-        raises an ``LlmError``. What the tools stored before that stays stored. The run is one span of the
+        raises an ``LlmError``. Before the first call the guard reads the message and raises ``MessageRefusedError``
+        for an attack; ``verdict`` is what it already said about this message, so that it is not asked twice. What the
+        tools stored before that stays stored. The run is one span of the
         request's trace.
         """
         run, messages = await self._prepare(course, learner_id, message, session_id, item_id)
+        if verdict is None:
+            await self._guard.check(course, message, question_shown=item_id is not None)
         with stage_span(self._tracer, EXAMINER_SPAN):
             state = await run_agent(self._agents[course.id], messages, run, self._max_model_calls)
             last = state["messages"][-1]

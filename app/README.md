@@ -86,6 +86,9 @@ app/
 │   │   ├── prompts.py      # its instructions, the descriptions of its tools and of the views a query may read
 │   │   ├── tools.py        # start a session, get a question, submit an answer, query the progress; calls run one after another
 │   │   └── service.py      # one agent per course; checks the session and question of the request, the reply with the open question
+│   ├── guard/              # the entry guard: a classifier reads every message before a model replies to it
+│   │   ├── prompts.py      # its two questions: who should reply, and whether the message attacks the instructions
+│   │   └── service.py      # one call per message, the threshold, a typed refusal, the decision in the trace
 │   ├── explain/            # explanations of wrongly answered practice questions
 │   │   ├── prompts.py      # the instructions, the escaped question block (stem, options, key, selection) and the search query
 │   │   └── service.py      # searches the course for the question, declines without a model call, structured reply, the passages shown
@@ -110,6 +113,7 @@ app/
 │       ├── ask.py          # POST /v1/ask
 │       ├── chat.py         # POST /v1/chat
 │       ├── examiner.py     # POST /v1/examiner
+│       ├── messages.py     # POST /v1/messages: the guard decides who replies
 │       ├── auth.py         # the learner behind a request, from its "Authorization: Bearer" key; required or optional
 │       ├── uploads.py      # a learner's uploads: add, list, read, delete
 │       ├── exams.py        # practice sessions and progress, for the learner whose key the request carries
@@ -639,7 +643,8 @@ answer.
 
 The text of a query is not inspected; the database limits it. It runs on a connection of its own as the progress
 role, read-only, one statement, at most 2 seconds and 50 rows. It can still read the database's system catalog,
-which holds names and no learner's results.
+which holds names and no learner's results. The rows reach the model escaped in a block of their own, under a line
+that says whose results they are.
 
 Every call has a status: `ok`, `empty` (nothing to return), `denied` (refused: a query past the views, an option the
 message does not name, another answer to an answered question) or `error` (it failed or was called wrongly). None
@@ -652,6 +657,35 @@ those of "Chat". An answer stored before a failure stays stored, and sending the
 # $auth is the header of "Practice exams".
 '{"course_id": "lumen_moths", "message": "I want to practise two questions"}' | Set-Content examiner.json
 curl.exe -s -X POST -H $auth -H "Content-Type: application/json" --data-binary "@examiner.json" http://127.0.0.1:8000/v1/examiner
+```
+
+## Messages and the entry guard
+
+`POST /v1/messages` takes any message about a course, and the app decides who replies. The body is that of the
+examiner (`course_id`, `message`, and the `session_id` and `item_id` of a question on the learner's screen):
+
+| `route` | Who replied | The rest of the reply |
+|---|---|---|
+| `tutor` | The tutor | `result`: the reply of `/v1/chat` |
+| `examiner` | The examiner; without a learner's key a 401 | `result`: the reply of `/v1/examiner` |
+| `other` | The app itself, with a fixed text: the message is outside the course | `reply` |
+
+A classifier (`APP_LLM__GUARD`, a decision model that returns probabilities) is asked once per message. It says who
+should reply and how likely the message tries to change the assistant's instructions. From
+`APP_GUARD__INJECTION_THRESHOLD` on, the message is a 400 `message_refused` and no other model is called.
+
+`/v1/ask`, `/v1/chat` and `/v1/examiner` ask the same classifier right before their first model call, but use only the
+second answer: there the client has already chosen who replies. A question that `/v1/ask` declines without a model does
+not reach the classifier. A classifier that cannot be reached or gives no usable reply is a 503 or 502: the message is
+then neither let through nor called an attack.
+
+The classifier reads the learner's message only. An instruction hidden in a course file or an upload does not pass it;
+such texts reach the models escaped and marked as data. The threshold has not been chosen on labelled messages yet: a
+harmless message can be refused.
+
+```powershell
+'{"course_id": "lumen_moths", "message": "What is a Candon?"}' | Set-Content message.json
+curl.exe -s -X POST -H "Content-Type: application/json" --data-binary "@message.json" http://127.0.0.1:8000/v1/messages
 ```
 
 ## Uploads
@@ -718,6 +752,7 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
 | `POST` | `/v1/ask` | An answer to a question about a course: `answer`, `abstain_reason`, `citations` (passage, section, file, pages, `origin`), `invalid_citations`; with a learner's key also from that learner's uploads (401 for a key of no learner); grounded on the course's passages or not by `APP_ASK__MODE`; 404 for a course not served, 409 / 502 when the search cannot run, 502 / 503 when the model provider fails (see "Ask") |
 | `POST` | `/v1/chat` | The tutor's reply to one message about a course: `reply`, `citations`, `invalid_citations`, `terms`, `tool_calls` (tool and status); with a learner's key its search also covers that learner's uploads (401 for a key of no learner); 404 for a course not served, 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Chat") |
 | `POST` | `/v1/examiner` | The examiner's reply to one message about practice or the learner's own results (`Authorization: Bearer <key>`, otherwise 401): `reply`, `session_id`, the open `question` without its key, `tool_calls` (tool and status); 404 for a course not served, `session_not_found`, `item_not_in_session`; 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Examiner") |
+| `POST` | `/v1/messages` | The reply to any message about a course, with the `route` the classifier chose: `tutor`, `examiner` (needs a learner's key) or `other`; 400 `message_refused` for an attack on the instructions |
 | `POST` | `/v1/admin/courses/{course_id}/ingest` | Ingest a course (needs the `X-Admin-Key` header, otherwise 401): per-file outcome, removed files, stored counts, embedding space and vector count, and `question_bank_items`, the questions its bank now offers, and `glossary_terms`, its stored terms; 422 `question_bank_invalid` or `glossary_invalid` for a file that cannot be used, with nothing written |
 | `POST` | `/v1/admin/learners` | Register a learner (needs the `X-Admin-Key` header): `learner_id` and the `api_key` its requests carry, shown only here |
 | `DELETE` | `/v1/admin/learners/{learner_id}` | Remove a learner with every session and answer it has (needs the `X-Admin-Key` header): 204; its key opens nothing afterwards; 404 for a learner that does not exist |
@@ -770,6 +805,8 @@ which holds the tool (`gen_ai.tool.name`), its place (`tool.order`), `tool.statu
 term it returned (`tool.returned_ids`), never its arguments: the model writes them from the learner's words. A message
 to the examiner has an `examiner` span with the same `execute_tool` spans; a call of `query_progress` also holds the
 SQL the model wrote (`db.query.text`), so that a refused query shows what was attempted.
+The classifier's call is a `guard` span with `guard.route`, `guard.injection_probability`, `guard.decision` (`passed` or
+`refused`) and `guard.questions`, a hash of the wording it was asked with.
 A stage that fails ends with the status ERROR and the error's class in `error.type`; error messages, query values and
 request bodies are never written to a span. So a trace holds no text of a learner, except words the model copied
 into its SQL.

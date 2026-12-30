@@ -17,6 +17,7 @@ from study_assistant.answer.models import Citation
 from study_assistant.answer.service import EmptyAnswerError, MalformedAnswerError, citation_of
 from study_assistant.courses.models import CourseManifest
 from study_assistant.glossary.repository import FoundTerm, GlossaryStore
+from study_assistant.guard.service import EntryGuard, Verdict
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import ChatSettings, SearchSettings
 from study_assistant.tracing import stage_span
@@ -75,6 +76,7 @@ class Tutor:
         model: BaseChatModel,
         search: CourseSearch,
         glossary: GlossaryStore,
+        guard: EntryGuard,
         chat: ChatSettings,
         search_settings: SearchSettings,
         tracer: Tracer,
@@ -85,6 +87,7 @@ class Tutor:
         whose manifest lists a glossary gets the glossary tool: a tool that can never find anything would cost
         calls and tell the model that no term exists.
         """
+        self._guard = guard
         self._tracer = tracer
         self._max_model_calls = chat.max_model_calls
         searching = search_tool(search, search_settings.default_k, search_settings.min_score)
@@ -102,13 +105,20 @@ class Tutor:
                 context_schema=TutorContext,
             )
 
-    async def reply(self, course: CourseManifest, message: str, learner_id: UUID | None = None) -> ChatReply:
+    async def reply(
+        self, course: CourseManifest, message: str, learner_id: UUID | None = None, verdict: Verdict | None = None
+    ) -> ChatReply:
         """Return the tutor's reply to ``message``; with ``learner_id`` the search covers that learner's uploads too.
 
         A run that uses up its model calls raises ``StepLimitError``. A failed model call raises an ``LlmError``;
         so does a last message without the asked-for form or without text. A failed tool does not raise: the model
         is told, and the reply lists the call as "error". The run is one span of the request's trace.
+
+        The guard reads the message first and raises ``MessageRefusedError`` for an attack; ``verdict`` is what it
+        already said about this message, so that it is not asked twice.
         """
+        if verdict is None:
+            await self._guard.check(course, message)
         with stage_span(self._tracer, TUTOR_SPAN):
             try:
                 state = await run_agent(

@@ -13,6 +13,7 @@ from study_assistant.agent_run import StepLimitError
 from study_assistant.api.search import LearnerText
 from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
+from study_assistant.guard.service import MessageRefusedError
 from study_assistant.llm.providers import LlmError, LlmUnavailableError
 from study_assistant.tutor.service import ChatReply, Tutor
 
@@ -58,6 +59,9 @@ def chat_router(
         With a learner's key the tutor's search covers that learner's uploads in the course too. A key no learner
         has is a 401 and a course this app does not serve a 404; nothing is called then.
 
+        A message that tries to change the assistant's instructions is a 400 with the code "message_refused"; the
+        tutor is not called then.
+
         A tool that fails does not fail the request: its call is listed with the status "error". A tutor that
         reaches the limit of its model calls is a 502 with the code "step_limit_reached". A model provider that
         cannot be reached is a 503; one that answers with an error, a refusal or a reply without text or in the
@@ -70,6 +74,8 @@ def chat_router(
             reply = await tutor.reply(course, body.message, learner_id)
         except StepLimitError as exc:
             return _failed(request, body.course_id, 502, "step_limit_reached", str(exc))
+        except MessageRefusedError as exc:
+            return _failed(request, body.course_id, 400, "message_refused", str(exc))
         except LlmUnavailableError as exc:
             message = f"the model provider could not be reached ({exc})"
             return _failed(request, body.course_id, 503, "llm_unavailable", message)

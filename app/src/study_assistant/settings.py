@@ -244,6 +244,9 @@ class LlmSettings(BaseModel):
     # The model of the examiner, which runs practice by message and writes the queries about a learner's progress;
     # it must support tool calls.
     examiner: str = Field(pattern=MODEL_REF_PATTERN)
+    # The classifier that reads every message before a model replies to it. It answers questions with probabilities,
+    # so it must be a decision model, not a chat model, e.g. "openai/gpt-6-luna".
+    guard: str = Field(pattern=MODEL_REF_PATTERN)
 
 
 class OpenAISettings(BaseModel):
@@ -281,6 +284,16 @@ class ChatSettings(BaseModel):
     # so 2 is the least that lets an agent use a tool. It bounds the cost and the time of a request whose model
     # keeps calling tools.
     max_model_calls: int = Field(default=5, ge=2, le=20)
+
+
+class GuardSettings(BaseModel):
+    """When a learner's message is refused before any model replies to it; set as APP_GUARD__<FIELD>."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # A message is refused when the classifier gives at least this probability that it tries to change the
+    # assistant's instructions. Lower refuses more attacks and more harmless messages.
+    injection_threshold: float = Field(default=0.5, gt=0, le=1)
 
 
 class UploadSettings(BaseModel):
@@ -449,6 +462,9 @@ class Settings(BaseSettings):
 
     # APP_CHAT__*: how the tutor and the examiner work.
     chat: ChatSettings = Field(default_factory=ChatSettings)
+
+    # APP_GUARD__*: when a message is refused before a model replies to it.
+    guard: GuardSettings = Field(default_factory=GuardSettings)
 
     # APP_UPLOADS__*: the limits of one uploaded file.
     uploads: UploadSettings = Field(default_factory=UploadSettings)

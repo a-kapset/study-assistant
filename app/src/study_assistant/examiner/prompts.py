@@ -152,35 +152,41 @@ def answer_text(result: AnswerResult, selected: Sequence[str]) -> str:
 
 
 def rows_text(result: QueryRows) -> str:
-    """Return the rows as JSON lists, one per line under the names of the columns, after a line that says whose
-    results they are, and say when some are left out."""
+    """Return the rows as JSON lists in one <rows> block, one per line under the names of the columns, after a line
+    that says whose results they are, and say when some are left out.
+
+    The rows hold texts of questions and values the query makes, so they are escaped and cannot close the block.
+    """
     if not result.rows:
         return NO_ROWS
     lines: list[str] = []
     length = 0
     for row in result.rows:
-        line = json.dumps(row, default=str, ensure_ascii=False)
+        line = escape(json.dumps(row, default=str, ensure_ascii=False), quote=False)
         length += len(line)
         if length > MAX_RESULT_CHARS:
             break
         lines.append(line)
-    text = "\n".join([WHOSE_ROWS, json.dumps(result.columns, ensure_ascii=False), *lines])
+    columns = escape(json.dumps(result.columns, ensure_ascii=False), quote=False)
+    text = "\n".join([WHOSE_ROWS, "<rows>", columns, *lines, "</rows>"])
     if result.truncated or len(lines) < len(result.rows):
         text += "\n" + NOT_ALL_SHOWN.format(shown=len(lines))
     return text
 
 
 def denied_text(reason: str) -> str:
-    """Return that the database refused a query, and why."""
+    """Return that the database refused a query, and why; the reason can quote stored text, so it is escaped."""
+    shown = escape(reason, quote=False)
     return (
-        f"The database refused this query ({reason}). Nothing was changed. Only the views named in the description of"
+        f"The database refused this query ({shown}). Nothing was changed. Only the views named in the description of"
         " this tool can be read, and nothing can be written."
     )
 
 
 def invalid_text(reason: str) -> str:
-    """Return what is wrong with a query, so that it can be corrected."""
+    """Return what is wrong with a query, so that it can be corrected; the reason is escaped as above."""
+    shown = escape(reason, quote=False)
     return (
-        f"The query cannot run as it is written ({reason}). Correct it and try again. This does not tell anything"
+        f"The query cannot run as it is written ({shown}). Correct it and try again. This does not tell anything"
         " about the learner's results."
     )

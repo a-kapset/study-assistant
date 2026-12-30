@@ -15,6 +15,7 @@ from study_assistant.api.search import LearnerText
 from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.embed.remote import EmbeddingServiceRequestError
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
+from study_assistant.guard.service import MessageRefusedError
 from study_assistant.llm.providers import LlmError, LlmUnavailableError
 from study_assistant.retrieval.rerank import RerankServiceRequestError
 from study_assistant.retrieval.service import CourseNotSearchableError
@@ -63,6 +64,9 @@ def ask_router(
         uploads in the course too, and each citation says which of the two it comes from. A key no learner has
         is a 401 and nothing is called.
 
+        A question that tries to change the assistant's instructions is a 400 with the code "message_refused"; no
+        answer is written then.
+
         A course this app does not serve is a 404 and nothing is called. A search that cannot run answers as
         ``/v1/search`` does: 409 for a course not fully embedded, 502 for an embedding or rerank server that answers
         with an error. When the embedding server cannot be reached the question is declined without calling the
@@ -81,6 +85,8 @@ def ask_router(
             return _failed(request, body.course_id, 502, "embedding_failed", str(exc))
         except RerankServiceRequestError as exc:
             return _failed(request, body.course_id, 502, "rerank_failed", str(exc))
+        except MessageRefusedError as exc:
+            return _failed(request, body.course_id, 400, "message_refused", str(exc))
         except LlmUnavailableError as exc:
             message = f"the model provider could not be reached ({exc})"
             return _failed(request, body.course_id, 503, "llm_unavailable", message)

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from study_assistant.answer.models import AbstainReason, Answer, Citation
 from study_assistant.answer.prompts import grounded_instructions, passages_block, tutor_instructions
 from study_assistant.courses.models import CourseManifest
+from study_assistant.guard.service import EntryGuard
 from study_assistant.llm.providers import LlmError, ainvoke, final_text
 from study_assistant.retrieval.models import SearchHit
 from study_assistant.retrieval.service import CourseSearch
@@ -68,22 +69,27 @@ class Answerer:
         self,
         model: BaseChatModel,
         search: CourseSearch,
+        guard: EntryGuard,
         ask: AskSettings,
         search_settings: SearchSettings,
         tracer: Tracer,
     ) -> None:
-        """Keep the model, the search, the mode and the tracer; the grounded mode searches with the default number
-        of hits and lowest score. Nothing is sent until the first question."""
+        """Keep the model, the search, the guard, the mode and the tracer; the grounded mode searches with the
+        default number of hits and lowest score. Nothing is sent until the first question."""
         self._tracer = tracer
         self._model = model
         self._grounded_model = model.with_structured_output(_GroundedReply, method="json_schema", strict=True)
         self._search = search
+        self._guard = guard
         self._mode = ask.mode
         self._k = search_settings.default_k
         self._min_score = search_settings.min_score
 
     async def answer(self, course: CourseManifest, question: str, learner_id: UUID | None = None) -> Answer:
         """Return the answer to ``question`` about ``course``.
+
+        Before the model is called, the guard reads the question and raises ``MessageRefusedError`` for an attack. A
+        question declined without the model does not reach the guard.
 
         In the grounded mode, with ``learner_id`` the passages are searched in that learner's uploads too;
         without it, in the course material only.
@@ -100,6 +106,7 @@ class Answerer:
 
         A reply without text raises ``EmptyAnswerError``, so a refusal never looks like an answer.
         """
+        await self._guard.check(course, question)
         messages: list[BaseMessage] = [SystemMessage(tutor_instructions(course)), HumanMessage(question)]
         with stage_span(self._tracer, GENERATE_SPAN):
             reply = await ainvoke(self._model, messages)
@@ -129,6 +136,7 @@ class Answerer:
         if not result.hits:
             # Nothing close enough was found: the model is not called, so it cannot answer from what it knows.
             return Answer(answer=NO_PASSAGES_ANSWER, abstain_reason="no_passages", citations=[], invalid_citations=0)
+        await self._guard.check(course, question)
         messages: list[BaseMessage] = [
             SystemMessage(grounded_instructions(course)),
             HumanMessage(passages_block(result.hits)),
