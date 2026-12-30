@@ -774,6 +774,8 @@ def settings() -> Settings:
         llm=LLM,
         openai=OPENAI,
         admin=AdminSettings(api_key=SecretStr(ADMIN_KEY)),
+        # Not the default, so that a test of the threshold does not depend on the value the app is delivered with.
+        guard=GuardSettings(injection_threshold=0.5),
     )
 
 

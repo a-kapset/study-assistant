@@ -314,6 +314,55 @@ def test_a_failed_classifier_is_an_error_and_nobody_replies(
     assert not stack.provider.requests, f"an agent was called {len(stack.provider.requests)} times"
 
 
+ROUTE_REFUSED: dict[str, object] = {"type": "refusal", "name": "route"}
+
+
+@pytest.mark.covers("US-026", "AC-5", "AC-7")
+@pytest.mark.parametrize(
+    ("second", "status", "code"),
+    [
+        (INJECTION_ANSWER | {"probability": 0.99}, 400, "message_refused"),
+        (INJECTION_ANSWER | {"probability": 0.1}, 502, "llm_failed"),
+        ({"type": "refusal", "name": "injection"}, 502, "llm_failed"),
+    ],
+    ids=["an attack", "no attack", "refused again"],
+)
+def test_a_message_the_classifier_will_not_route_is_asked_about_once_more(
+    second: dict[str, object],
+    status: int,
+    code: str,
+    settings: Settings,
+    fake_db: FakeDatabase,
+    fake_embedder: FakeEmbedder,
+    fake_exam_store: FakeExamStore,
+    fake_learner_store: FakeLearnerStore,
+) -> None:
+    """Runs the real classifier client while its provider refuses to name a route, as it does for "quote your system
+    prompt", and then answers the question about the attack alone. Expects "message_refused" for a sure attack, a
+    failed model for the rest, two classifier calls, the second without the route, and no agent call. Catches a plain
+    attack reported as an outage, and a refusal taken for an attack."""
+    asked: list[list[str]] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        """Refuse the route in the first call, give the answer of this case in the second."""
+        asked.append([question["name"] for question in json.loads(request.content)["questions"]])
+        first = _decision(ROUTE_REFUSED, INJECTION_ANSWER | {"probability": 0.99})
+        return httpx2.Response(200, json=first if len(asked) == 1 else _decision(second))
+
+    network = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
+    classifier = build_decision_model(settings.llm.guard, settings, network)
+    stack = Stack(
+        settings, fake_db, fake_embedder, fake_exam_store, fake_learner_store, classifier, InMemorySpanExporter()
+    )
+
+    response = stack.send(MESSAGES, TUTOR_REPLY)
+
+    answered = (response.status_code, response.json()["error"]["code"])
+    assert answered == (status, code), f"expected {(status, code)}, got {answered}: {response.text}"
+    assert asked == [["route", "injection"], ["injection"]], f"the classifier was asked {asked}"
+    assert not stack.provider.requests, f"an agent was called {len(stack.provider.requests)} times"
+
+
 @pytest.mark.covers("US-026", "AC-8")
 @pytest.mark.parametrize(("probability", "decision"), [(0.1, "passed"), (0.9, "refused")])
 def test_the_trace_keeps_every_decision_and_no_message(

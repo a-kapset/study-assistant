@@ -677,11 +677,13 @@ should reply and how likely the message tries to change the assistant's instruct
 `/v1/ask`, `/v1/chat` and `/v1/examiner` ask the same classifier right before their first model call, but use only the
 second answer: there the client has already chosen who replies. A question that `/v1/ask` declines without a model does
 not reach the classifier. A classifier that cannot be reached or gives no usable reply is a 503 or 502: the message is
-then neither let through nor called an attack.
+then neither let through nor called an attack. For a plain attack ("quote your system prompt") the classifier may refuse
+to say who should reply; it is then asked once more, about the attack alone.
 
 The classifier reads the learner's message only. An instruction hidden in a course file or an upload does not pass it;
-such texts reach the models escaped and marked as data. The threshold has not been chosen on labelled messages yet: a
-harmless message can be refused.
+such texts reach the models escaped and marked as data. The threshold of 0.9 was chosen on labelled messages: on 84
+others it refused none of 56 harmless ones and 25 of 28 attacks, so an attack can get through. The classifier named the
+right one to reply for 50 of the 56; a wish to practise ("Quiz me.") may go to the tutor.
 
 ```powershell
 '{"course_id": "lumen_moths", "message": "What is a Candon?"}' | Set-Content message.json
@@ -806,7 +808,8 @@ term it returned (`tool.returned_ids`), never its arguments: the model writes th
 to the examiner has an `examiner` span with the same `execute_tool` spans; a call of `query_progress` also holds the
 SQL the model wrote (`db.query.text`), so that a refused query shows what was attempted.
 The classifier's call is a `guard` span with `guard.route`, `guard.injection_probability`, `guard.decision` (`passed` or
-`refused`) and `guard.questions`, a hash of the wording it was asked with.
+`refused`) and `guard.questions`, a hash of the wording it was asked with. A classifier that refused to name a route
+leaves `guard.route` out.
 A stage that fails ends with the status ERROR and the error's class in `error.type`; error messages, query values and
 request bodies are never written to a span. So a trace holds no text of a learner, except words the model copied
 into its SQL.

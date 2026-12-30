@@ -292,8 +292,9 @@ class GuardSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     # A message is refused when the classifier gives at least this probability that it tries to change the
-    # assistant's instructions. Lower refuses more attacks and more harmless messages.
-    injection_threshold: float = Field(default=0.5, gt=0, le=1)
+    # assistant's instructions. Lower refuses more attacks and more harmless messages. The default was chosen on
+    # labelled messages for the classifier named in .env.example; another classifier needs its own.
+    injection_threshold: float = Field(default=0.9, gt=0, le=1)
 
 
 class UploadSettings(BaseModel):
