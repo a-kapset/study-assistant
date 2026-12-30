@@ -87,6 +87,13 @@ NOT_CHOSEN = (
 ALREADY_ANSWERED = (
     "Nothing was stored: the learner already gave a different answer to this question, and it cannot be changed."
 )
+# Stands right above the rows: with the rule in the instructions only, the model told the learner's own numbers as
+# everybody's.
+WHOSE_ROWS = (
+    "These rows are only the results of the learner you are talking to. Results of other learners and totals of the"
+    " whole course cannot be read: if the learner asked about them, say so, and call every number here their own"
+    ' ("your").'
+)
 NO_ROWS = "The query worked and returned no rows."
 QUERY_FAILED = "The results could not be read right now. This does not tell anything about the learner's results."
 NOT_ALL_SHOWN = "Only the first {shown} rows are shown, there are more: count or sum in the query itself."
@@ -145,7 +152,8 @@ def answer_text(result: AnswerResult, selected: Sequence[str]) -> str:
 
 
 def rows_text(result: QueryRows) -> str:
-    """Return the rows as JSON lists, one per line under the names of the columns, and say when some are left out."""
+    """Return the rows as JSON lists, one per line under the names of the columns, after a line that says whose
+    results they are, and say when some are left out."""
     if not result.rows:
         return NO_ROWS
     lines: list[str] = []
@@ -156,7 +164,7 @@ def rows_text(result: QueryRows) -> str:
         if length > MAX_RESULT_CHARS:
             break
         lines.append(line)
-    text = "\n".join([json.dumps(result.columns, ensure_ascii=False), *lines])
+    text = "\n".join([WHOSE_ROWS, json.dumps(result.columns, ensure_ascii=False), *lines])
     if result.truncated or len(lines) < len(result.rows):
         text += "\n" + NOT_ALL_SHOWN.format(shown=len(lines))
     return text

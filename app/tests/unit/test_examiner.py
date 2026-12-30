@@ -480,6 +480,20 @@ async def test_the_model_is_told_when_rows_are_left_out(stack: Stack, result: Qu
     assert len(shown) < MAX_RESULT_CHARS, f"the model is shown {len(shown)} characters"
 
 
+@pytest.mark.covers("US-025", "AC-11")
+async def test_rows_come_with_whose_results_they_are(stack: Stack) -> None:
+    """Runs one query that returns a row. Expects the model to read above the row that it belongs to this learner only
+    and that others' results cannot be read. Catches rows shown bare again: a query for "all learners" returns the
+    learner's own rows without any sign of it, and the reply would present them as everybody's."""
+    await stack.send(tool_calls_reply((QUERY_TOOL, {"query": SQL})), DONE)
+
+    shown = _shown(stack.provider.requests[1])
+    above, _, _ = shown.partition("[2]")
+    assert "only the results of the learner you are talking to" in above and "cannot be read" in above, (
+        f"above the row the model reads {above!r}"
+    )
+
+
 async def test_text_of_a_question_cannot_close_its_block(settings: Settings, fake_exam_store: FakeExamStore) -> None:
     """Loads a question whose text closes the block and adds an order. Expects the model to be shown one block with
     that text escaped. Catches course text that passes for something other than a question."""
