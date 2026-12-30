@@ -147,6 +147,15 @@ def names_option(message: str, phrase: str) -> bool:
     return bool(wanted) and re.search(rf"(?<!\w)(?<!\w['’]){re.escape(wanted)}(?!\w)(?!['’]\w)", text) is not None
 
 
+def without_questions(message: str) -> str:
+    """Return the message without its sentences that end in a question mark.
+
+    An option named only in a question ("Is it c?") is not an answer, whatever the model makes of it. A question
+    written without the mark cannot be told apart.
+    """
+    return re.sub(r"[^.!?\n]*\?", " ", message)
+
+
 def practice_tools(exams: ExamService) -> list[BaseTool]:
     """Build the tools that start a session, show its next question and store an answer, all on the exam engine."""
 
@@ -183,7 +192,7 @@ def practice_tools(exams: ExamService) -> list[BaseTool]:
         selected: Annotated[list[str], Field(description=SELECTED_DESCRIPTION, min_length=1)], runtime: _Runtime
     ) -> tuple[str, ExamToolResult]:
         """Store the answer the learner's message names and return the result with the next question; refuse options
-        the message does not name.
+        the message does not name, or names in a question only.
 
         The key reaches the model only here, after the answer is stored. The next question comes along because a
         model told to fetch it sometimes does not, and the learner would be left without one.
@@ -197,7 +206,8 @@ def practice_tools(exams: ExamService) -> list[BaseTool]:
         except UnknownOptionError as error:
             return f"Nothing was stored: {error}.", ExamToolResult("error")
         texts = {option.id: option.text for option in item.options}
-        if not all(names_option(run.message, name) or names_option(run.message, texts[name]) for name in chosen):
+        stated = without_questions(run.message)
+        if not all(names_option(stated, name) or names_option(stated, texts[name]) for name in chosen):
             return NOT_CHOSEN, ExamToolResult("denied")
         try:
             result = await exams.answer(run.learner_id, session_id, item.item_id, sorted(chosen))

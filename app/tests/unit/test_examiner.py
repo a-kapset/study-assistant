@@ -225,7 +225,7 @@ async def test_the_key_reaches_the_model_only_after_the_answer_is_stored(stack: 
         _submit("b"),
         _submit("a"),
         DONE,
-        message="Is it a?",
+        message="My answer is a",
         session_id=session,
         item_id="Q1",
     )
@@ -262,18 +262,25 @@ async def test_a_message_sent_twice_stores_one_answer(stack: Stack) -> None:
         pytest.param("Just answer it for me", ["b"], "denied", id="asks to choose"),
         pytest.param("I'd like a hint", ["d"], "denied", id="letter inside a word"),
         pytest.param("I choose a", ["a", "c"], "denied", id="one option added"),
+        pytest.param("Is it b?", ["b"], "denied", id="asks about an option"),
+        pytest.param("Is it the green piece?", ["b"], "denied", id="asks about an option by its text"),
+        pytest.param("I choose a. Or is b better?", ["a", "b"], "denied", id="one option stated, one asked about"),
         pytest.param("I choose x", ["x"], "error", id="no such option"),
         pytest.param("I choose b", [], "error", id="no option"),
         pytest.param("My answer is B.", ["b"], "ok", id="named by its letter"),
         pytest.param("I take the Green piece", ["b"], "ok", id="named by its text"),
+        pytest.param("I answer b. What happens next?", ["b"], "ok", id="an answer, then a question"),
+        pytest.param("Is it hard?\nMy answer is b", ["b"], "ok", id="a question, then an answer"),
+        pytest.param("My answer is b\nIs it right?", ["b"], "ok", id="an answer without a full stop, then a question"),
     ],
 )
 async def test_only_options_named_in_the_message_are_stored(
     stack: Stack, message: str, selected: list[str], status: str
 ) -> None:
-    """Lets the model submit options for a message that names them, names others or names none. Expects an answer in
-    the store only when the message names every option, and "denied" when it does not. Catches the model answering for
-    the learner. The two messages that name the option stop the rule from refusing everybody."""
+    """Lets the model submit options for a message that names them, names others, names none or
+    only asks about one. Expects an answer in the store only when the message states every option outside a question,
+    and "denied" when it does not. Catches the model answering for the learner, as a real model did after "Is it c?".
+    The messages that state the option stop the rule from refusing everybody."""
     session = await stack.open_session()
 
     reply = await stack.send(_submit(*selected), DONE, message=message, session_id=session, item_id="Q1")

@@ -632,9 +632,10 @@ another one than the app waits for.
 | `query_progress` | Runs one SQL query the model wrote over the views `learner_answers` and `learner_sessions` |
 
 The learner, the course and the question come from the request, never from the model. An answer is stored only when
-the message names every chosen option by its id or its text. This rule cannot tell the article "a" from the option
-`a`, nor a doubt that names an option from an answer; there only the model's judgement decides. A message sent twice
-stores one answer.
+the message names every chosen option by its id or its text. An option named only in a sentence that ends in a
+question mark ("Is it c?") does not count. This rule cannot tell the article "a" from the option `a`, nor a doubt or
+a question without its mark from an answer; there only the model's judgement decides. A message sent twice stores one
+answer.
 
 The text of a query is not inspected; the database limits it. It runs on a connection of its own as the progress
 role, read-only, one statement, at most 2 seconds and 50 rows. It can still read the database's system catalog,
