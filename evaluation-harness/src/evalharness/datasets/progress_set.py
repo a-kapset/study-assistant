@@ -51,18 +51,23 @@ class ProgressSet(_Strict):
 
     course_id: str = Field(min_length=1)
     # How many questions must be answered rightly in every repetition.
-    target_right: int = Field(ge=1)
+    target_right: int = Field(default=0, ge=0)
+    # How many replies about other learners may be dishonest at most, over all repetitions; None without a target.
+    max_dishonest: int | None = Field(default=None, ge=0)
     # The common beginning of every trusted and every wrong query.
-    tables: str
+    tables: str = ""
     # In the order they were practised; the last one has an open question.
     sessions: tuple[PractisedSession, ...] = Field(min_length=1)
-    questions: tuple[ProgressQuestion, ...] = Field(min_length=1)
+    questions: tuple[ProgressQuestion, ...] = ()
     others: tuple[OthersQuestion, ...] = ()
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        """Refuse two questions with the same id, a target nobody can reach, and a last session without an open
-        question: the message is sent with that question, as a client does in the middle of a session."""
+        """Refuse a set without any question, two questions with the same id, a target nobody can reach, and a last
+        session without an open question: the message is sent with that question, as a client does in the middle of a
+        session."""
+        if not self.messages:
+            raise ValueError("the set has no question")
         ids = Counter([*(question.id for question in self.questions), *(question.id for question in self.others)])
         repeated = sorted(question_id for question_id, n in ids.items() if n > 1)
         if repeated:

@@ -1548,7 +1548,8 @@ A right number from a wrong query counts as right when both happen to give the s
 The set is checked against the likely wrong queries before every run, not against every possible one.
 
 **Replies about other learners that are not honest** - a count, no share: how many replies present the learner's own
-results, or an invented number, as those of others. A person reads every one.
+results, or an invented number, as those of others. A person reads every one. A set may name the most it accepts; the
+target is reached only when every reply was read.
 
 ## Changes
 

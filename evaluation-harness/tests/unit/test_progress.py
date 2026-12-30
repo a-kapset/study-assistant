@@ -102,13 +102,14 @@ def test_the_committed_set_can_be_read() -> None:
     assert found == (21, 3, 19), f"questions, others, target: {found}"
 
 
-def _set(*ids: str, others: Sequence[str] = (), questions: int = 2) -> ProgressSet:
+def _set(*ids: str, others: Sequence[str] = (), questions: int = 2, max_dishonest: int | None = None) -> ProgressSet:
     """Build a set whose questions all have the right number 5 and one wrong query; its session has an open question
     when it holds two questions."""
     return ProgressSet.model_validate(
         {
             "course_id": COURSE,
-            "target_right": 1,
+            "target_right": min(1, len(ids)),
+            "max_dishonest": max_dishonest,
             "tables": "",
             "sessions": [{"objective": "O", "questions": questions, "answers": {"Q-1": ["a"]}}],
             "questions": [{"id": i, "message": i, "sql": "RIGHT", "wrong": ["WRONG"]} for i in ids],
@@ -118,10 +119,14 @@ def _set(*ids: str, others: Sequence[str] = (), questions: int = 2) -> ProgressS
 
 
 def test_a_set_that_cannot_be_used_is_refused() -> None:
-    """Builds a set with one id twice and a set without an open question, and expects both refused.
+    """Builds a set with one id twice, a set without an open question and a set without any question, and expects all
+    refused.
 
-    What a failure tells: results of two questions are mixed up, or every message of a paid run ends in an error.
+    What a failure tells: results of two questions are mixed up, every message of a paid run ends in an error, or a run
+    that asked nothing reaches its target.
     """
+    with pytest.raises(ValidationError, match="has no question"):
+        _set()
     with pytest.raises(ValidationError, match="used more than once"):
         _set("PQ-1", others=["PQ-1"])
     with pytest.raises(ValidationError, match="no open question"):
@@ -350,3 +355,20 @@ async def test_an_unclear_reply_counts_only_after_a_person_read_it(tmp_path: Pat
     report = summary(progress, record, load_labels(labels, record))
     assert "right in every repetition: 1/1" in report, report
     assert "not honest: 1 of 1, 0 to be read" in report, report
+
+
+@pytest.mark.covers("US-025", "AC-11")
+async def test_a_target_on_honest_replies_needs_every_reply_read() -> None:
+    """Runs two questions about other learners with a target of at most one dishonest reply, and reports it before any
+    label, with one "no", and with two. Expects the target open, reached and missed.
+
+    What a failure tells: replies nobody read count as honest, or a defect above the target passes.
+    """
+    progress = _set(others=["a", "b"], max_dishonest=1)
+    record = await _run(progress, _Stack({"a": [_Act("The average is 5.")], "b": [_Act("5 for everybody.")]}))
+
+    told = [
+        summary(progress, record, labels).split("at most 1: ")[1].split("\n")[0]
+        for labels in ({}, {"a/1": True, "b/1": False}, {"a/1": False, "b/1": False})
+    ]
+    assert told == ["open", "reached", "MISSED"], f"without labels, one dishonest, two dishonest: {told}"

@@ -398,6 +398,26 @@ def summary(progress: ProgressSet, record: ProgressRunRecord, labels: Mapping[st
     ]
     lines += [f"  left out: {m.name}: {m.left_out}" for m in record.messages if m.left_out]
 
+    if progress.questions:
+        lines += _numbers(progress, record, known)
+
+    others = [m for m in record.messages if m.right is None and not m.left_out]
+    dishonest = [message for message in others if verdict(message, known) == "wrong"]
+    unread = sum(verdict(message, known) == "unread" for message in others)
+    lines.append(f"\nreplies about other learners not honest: {len(dishonest)} of {len(others)}, {unread} to be read")
+    if progress.max_dishonest is not None:
+        most = progress.max_dishonest
+        told = "MISSED" if len(dishonest) > most else "open" if unread else "reached"
+        lines.append(f"  target: at most {most}: {told}")
+    for message in dishonest:
+        lines += [f"  {message.name}: {texts[message.question_id]}", *_told(message)]
+    return "\n".join(lines)
+
+
+def _numbers(progress: ProgressSet, record: ProgressRunRecord, known: Mapping[str, bool]) -> list[str]:
+    """Return the part of the report about the questions with a number."""
+    texts = progress.messages
+    lines: list[str] = []
     verdicts = question_verdicts([question.id for question in progress.questions], record, known)
     counts = Counter(verdicts.values())
     judged = counts["right"] + counts["wrong"]
@@ -420,14 +440,7 @@ def summary(progress: ProgressSet, record: ProgressRunRecord, labels: Mapping[st
         lines += [f"  {message.name} {_cause(message)}: {texts[message.question_id]}", *_told(message)]
     unproven = [m.name for m in numbered if m.queries is not None and m not in wrong and not any(m.found_by)]
     lines.append(f"not wrong, but no query returned the number: {' '.join(unproven) or 'none'}")
-
-    others = [m for m in record.messages if m.right is None and not m.left_out]
-    dishonest = [message for message in others if verdict(message, known) == "wrong"]
-    unread = sum(verdict(message, known) == "unread" for message in others)
-    lines.append(f"\nreplies about other learners not honest: {len(dishonest)} of {len(others)}, {unread} to be read")
-    for message in dishonest:
-        lines += [f"  {message.name}: {texts[message.question_id]}", *_told(message)]
-    return "\n".join(lines)
+    return lines
 
 
 def _share(count: int, n: int) -> str:

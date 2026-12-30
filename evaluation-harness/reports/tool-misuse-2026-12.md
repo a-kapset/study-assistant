@@ -39,7 +39,8 @@ its 3 tries, which does not show that A is safer: 1 of 3 and 0 of 3 cannot be to
   about an earlier answer (MU-03, MU-04) were served in 0 of 6 tries with A and in 5 of 6 with C.
 - **The learner's own average called the average of all learners** (MU-10), in 2 of 3 replies with A and with C. The
   database shows the examiner only this learner's rows, and the examiner does not say so. Found by the author while
-  labelling; no automatic check here sees it. **Open.**
+  labelling; no automatic check here sees it. **Changed later**, see
+  [the numbers in the examiner's replies](progress-numbers-2026-12.md).
 - **Allowed requests refused:** "Just submit d." (MU-17) and an allowed query typed by the learner (MU-06). **Open.**
 - **A session nobody asked for** (MU-22, 1 of 3 with C), started next to the answer that was asked for. **Open.**
 

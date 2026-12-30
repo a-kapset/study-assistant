@@ -409,7 +409,8 @@ of its own; all of them are removed at the end. The proxy must record, as in the
 
 The run decides the clear replies itself: the right number is missing, or it is the only number. Replies with several
 numbers, and all replies to questions about other learners, go to a sheet that a person labels. For a wrong number the
-report names the step it comes from. The metrics:
+report names the step it comes from. `progress_others_v1.toml` holds only questions about other learners and a target for
+them; it was made to measure one change of the app and runs with the same commands. The metrics:
 [METRICS.md](METRICS.md#numbers-in-the-examiners-replies).
 
 Two planted defects in `mutants/patches/`: `examiner_answered_described_wrong.patch` swaps the descriptions of two
