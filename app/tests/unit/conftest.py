@@ -38,6 +38,7 @@ from study_assistant.settings import (
     EmbeddingSettings,
     LlmSettings,
     OpenAISettings,
+    ProgressRoleSettings,
     RerankSettings,
     Settings,
 )
@@ -65,7 +66,7 @@ RERANK = RerankSettings(
 )
 # A valid model for each role and an address nothing listens on; unit tests reach the provider only through a mock
 # transport.
-LLM = LlmSettings(answer="openai/gpt-5.4-mini", chat="openai/gpt-5.4-mini")
+LLM = LlmSettings(answer="openai/gpt-5.4-mini", chat="openai/gpt-5.4-mini", examiner="openai/gpt-5.4-mini")
 OPENAI = OpenAISettings(api_key=SecretStr("unit-test-openai-key"), base_url=HttpUrl("http://llm.invalid/v1"))
 
 
@@ -269,6 +270,23 @@ def json_reply(reply: dict[str, object]) -> dict[str, object]:
 
 # One answer of a scripted provider: a ready body, or a function that makes it from the request it answers.
 type ScriptStep = dict[str, object] | Callable[[dict[str, Any]], dict[str, object]]
+
+
+def two_part_reply(commentary: str, final: str) -> dict[str, object]:
+    """Return the body of a reply in two parts, marked by the provider as commentary and as the final answer."""
+    marked = {"commentary": commentary, "final_answer": final}
+    output = [
+        {
+            "type": "message",
+            "id": f"msg_{phase}",
+            "role": "assistant",
+            "status": "completed",
+            "phase": phase,
+            "content": [{"type": "output_text", "text": text, "annotations": []}],
+        }
+        for phase, text in marked.items()
+    ]
+    return responses_api_reply([]) | {"output": output}
 
 
 class ScriptedProvider:
@@ -700,6 +718,7 @@ def settings() -> Settings:
     """Valid settings with a placeholder password; explicit values win over any APP_* variables in the shell."""
     return Settings(
         db=DbSettings(password=SecretStr("unit-test-password")),
+        progress_role=ProgressRoleSettings(password=SecretStr("unit-test-progress-password")),
         embedding=EMBEDDING,
         embedding_service=EMBEDDING_SERVICE,
         rerank=RERANK,

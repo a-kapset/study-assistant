@@ -71,6 +71,7 @@ def test_enabled_courses_are_read_as_a_comma_list(settings: Settings, monkeypatc
 
     from_env = Settings(
         db=settings.db,
+        progress_role=settings.progress_role,
         embedding=settings.embedding,
         embedding_service=settings.embedding_service,
         rerank=settings.rerank,

@@ -25,7 +25,14 @@ from study_assistant.retrieval.rerank import RerankServiceUnavailableError
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import AskSettings, SearchSettings, Settings
 
-from .conftest import FakeReranker, FakeSearchStore, responses_api_reply, scored_passages
+from .conftest import (
+    FakeReranker,
+    FakeSearchStore,
+    ScriptedProvider,
+    responses_api_reply,
+    scored_passages,
+    two_part_reply,
+)
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
@@ -164,6 +171,19 @@ async def test_ungrounded_mode_runs_no_search_and_cites_nothing(
     expected = Answer(answer="Roll two dice.", abstain_reason=None, citations=[], invalid_citations=0)
     assert answer == expected, f"the ungrounded answer is {answer}"
     assert fake_embedder.calls == [], f"the question was embedded for a search: {fake_embedder.calls}"
+
+
+@pytest.mark.covers("US-009", "AC-8")
+async def test_ungrounded_answer_is_the_final_text_of_the_reply(
+    settings: Settings, fake_embedder: FakeEmbedder
+) -> None:
+    """Lets the provider send one reply in two parts, a commentary and the final answer, and expects the final part as
+    the answer. Catches the two parts joined: the learner would read working remarks, or the same answer twice."""
+    model = ScriptedProvider(two_part_reply("Let me see.", "Two dice.")).model(settings)
+
+    answer = await _ungrounded(model, fake_embedder).answer(_demo(), QUESTION)
+
+    assert answer.answer == "Two dice.", f"the learner reads {answer.answer!r}"
 
 
 @pytest.mark.covers("US-009", "AC-5")

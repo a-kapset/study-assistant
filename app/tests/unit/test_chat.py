@@ -199,7 +199,7 @@ def test_the_tutor_uses_the_model_of_its_own_role(
 
     monkeypatch.setattr("study_assistant.composition.build_chat_model", build)
     courses = CoursesSettings(manifest_dir=REPO_COURSES, source_dir=REPO_COURSES, enabled=("demo",))
-    roles = LlmSettings(answer="openai/answer-model", chat="openai/tutor-model")
+    roles = LlmSettings(answer="openai/answer-model", chat="openai/tutor-model", examiner="openai/examiner-model")
     configured = settings.model_copy(update={"courses": courses, "llm": roles})
     client = TestClient(build_app(configured, fake_db, embedder=fake_embedder, search_store=store))
 

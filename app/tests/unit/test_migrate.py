@@ -17,10 +17,11 @@ from study_assistant.migrate import (
     apply_migrations,
     load_migrations,
     prepare_embedding_space,
+    prepare_progress_role,
     prepare_reader_role,
     prepare_server_role,
 )
-from study_assistant.settings import ReaderRoleSettings, RoleSettings, ServerRoleSettings
+from study_assistant.settings import ProgressRoleSettings, ReaderRoleSettings, RoleSettings, ServerRoleSettings
 
 SPACE = EmbeddingSpace(
     model="intfloat/multilingual-e5-small",
@@ -255,6 +256,20 @@ def test_server_role_starts_from_no_rights_before_its_grants() -> None:
     revoke_all = statements.index('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "app_rw"')
     grant = statements.index('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "app_rw"')
     assert revoke_all < grant
+
+
+def test_progress_role_may_only_read_the_progress_views() -> None:
+    """Prepares the role of the queries a language model writes and expects the right to read two views and nothing
+    more. Catches a grant on all tables, as the read-only role has: such a query could then read every learner."""
+    role = ProgressRoleSettings(password=SecretStr("progress-password"))
+
+    statements = _role_statements(prepare_progress_role, role)
+
+    assert statements == [
+        "CREATE ROLE \"progress_ro\" LOGIN PASSWORD 'progress-password'",
+        'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "progress_ro"',
+        'GRANT SELECT ON "learner_answers", "learner_sessions" TO "progress_ro"',
+    ], f"the role was prepared with {statements}"
 
 
 def test_reader_role_named_like_the_owner_is_refused() -> None:

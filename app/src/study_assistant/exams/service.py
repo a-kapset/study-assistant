@@ -217,6 +217,16 @@ class Progress(ResponseModel):
     objectives: list[ObjectiveProgress]
 
 
+def question_of(item: StoredItem) -> Question:
+    """Return the question as a learner is shown it, without its key."""
+    return Question(
+        item_id=item.item_id,
+        stem=item.stem,
+        options=[QuestionOption(id=option.id, text=option.text) for option in item.options],
+        select=len(item.keys),
+    )
+
+
 def normalise_selection(selected: Sequence[str], option_ids: Sequence[str]) -> frozenset[str]:
     """Turn the option ids a learner sent into ids of the question, ignoring spaces around them and letter case.
 
@@ -300,14 +310,11 @@ class ExamService:
         state = await self.state(learner_id, session_id)
         for position, item in enumerate(state.items, start=1):
             if item.item_id not in state.answers:
-                question = Question(
-                    item_id=item.item_id,
-                    stem=item.stem,
-                    options=[QuestionOption(id=option.id, text=option.text) for option in item.options],
-                    select=len(item.keys),
-                )
                 return NextQuestion(
-                    status="question", question_count=len(state.items), position=position, question=question
+                    status="question",
+                    question_count=len(state.items),
+                    position=position,
+                    question=question_of(item),
                 )
         return NextQuestion(status="finished", question_count=len(state.items))
 

@@ -111,6 +111,16 @@ class ReaderRoleSettings(RoleSettings):
     name: str = Field(default="app_ro", pattern=ROLE_NAME_PATTERN)
 
 
+class ProgressRoleSettings(RoleSettings):
+    """The role that queries written by a language model run as; set as APP_PROGRESS_ROLE__<FIELD>.
+
+    It may only read the views of one learner's practice results. The migration run creates the role, and the app
+    server connects as it for these queries alone.
+    """
+
+    name: str = Field(default="progress_ro", pattern=ROLE_NAME_PATTERN)
+
+
 class IngestSettings(BaseModel):
     """How course sources are cut into chunks; set as APP_INGEST__<FIELD>.
 
@@ -231,6 +241,9 @@ class LlmSettings(BaseModel):
     answer: str = Field(pattern=MODEL_REF_PATTERN)
     # The model of the tutor, which chooses its tools itself; it must support tool calls and structured replies.
     chat: str = Field(pattern=MODEL_REF_PATTERN)
+    # The model of the examiner, which runs practice by message and writes the queries about a learner's progress;
+    # it must support tool calls.
+    examiner: str = Field(pattern=MODEL_REF_PATTERN)
 
 
 class OpenAISettings(BaseModel):
@@ -260,12 +273,12 @@ class AskSettings(BaseModel):
 
 
 class ChatSettings(BaseModel):
-    """How the tutor behind the chat endpoint works; set as APP_CHAT__<FIELD>."""
+    """How the agents that reply to a learner's message work, the tutor and the examiner; set as APP_CHAT__<FIELD>."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     # The most model calls one message may take. Each round of tool calls takes one, and the reply takes one more,
-    # so 2 is the least that lets the tutor use a tool. It bounds the cost and the time of a request whose model
+    # so 2 is the least that lets an agent use a tool. It bounds the cost and the time of a request whose model
     # keeps calling tools.
     max_model_calls: int = Field(default=5, ge=2, le=20)
 
@@ -347,14 +360,19 @@ class MigrationSettings(BaseSettings):
     # APP_READER_ROLE__*: the read-only role.
     reader_role: ReaderRoleSettings
 
+    # APP_PROGRESS_ROLE__*: the role that reads the progress views only.
+    progress_role: ProgressRoleSettings
+
     # APP_EMBEDDING__*: the embedding model, whose space gets its vector table here.
     embedding: EmbeddingSettings
 
     @model_validator(mode="after")
     def _distinct_roles(self) -> Self:
-        """Refuse one name for both roles: the second grant would quietly change the first role's rights."""
-        if self.server_role.name == self.reader_role.name:
-            raise ValueError(f"the server role and the reader role have the same name {self.server_role.name!r}")
+        """Refuse one name for two roles: the later grant would quietly change the earlier role's rights."""
+        names = [self.server_role.name, self.reader_role.name, self.progress_role.name]
+        for name in names:
+            if names.count(name) > 1:
+                raise ValueError(f"two of the server, reader and progress roles have the same name {name!r}")
         return self
 
 
@@ -414,6 +432,9 @@ class Settings(BaseSettings):
     # APP_DB__*: the PostgreSQL connection.
     db: DbSettings
 
+    # APP_PROGRESS_ROLE__*: the role that queries written by a language model run as, on the same database.
+    progress_role: ProgressRoleSettings
+
     # APP_COURSES__*: which courses are loaded.
     courses: CoursesSettings = Field(default_factory=CoursesSettings)
 
@@ -426,7 +447,7 @@ class Settings(BaseSettings):
     # APP_ASK__*: how questions are answered.
     ask: AskSettings = Field(default_factory=AskSettings)
 
-    # APP_CHAT__*: how the tutor works.
+    # APP_CHAT__*: how the tutor and the examiner work.
     chat: ChatSettings = Field(default_factory=ChatSettings)
 
     # APP_UPLOADS__*: the limits of one uploaded file.

@@ -32,6 +32,8 @@ APP_ROLE = "app_rw"
 APP_ROLE_PASSWORD = "integration-app-password"
 READER_ROLE = "app_ro"
 READER_ROLE_PASSWORD = "integration-reader-password"
+PROGRESS_ROLE = "progress_ro"
+PROGRESS_ROLE_PASSWORD = "integration-progress-password"
 # The space the migration run prepares first; the vectors of every ingestion in these tests go there.
 EMBEDDING = EmbeddingSettings(
     model="intfloat/multilingual-e5-small",
@@ -75,6 +77,8 @@ class MigratedDatabase:
             "SERVER_ROLE__PASSWORD": APP_ROLE_PASSWORD,
             "READER_ROLE__NAME": READER_ROLE,
             "READER_ROLE__PASSWORD": READER_ROLE_PASSWORD,
+            "PROGRESS_ROLE__NAME": PROGRESS_ROLE,
+            "PROGRESS_ROLE__PASSWORD": PROGRESS_ROLE_PASSWORD,
             "EMBEDDING__MODEL": embedding.model,
             "EMBEDDING__REVISION": embedding.revision,
             "EMBEDDING__DIMENSION": str(embedding.dimension),

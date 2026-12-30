@@ -38,6 +38,7 @@ def test_config_never_shows_a_secret(settings: Settings, fake_db: Database) -> N
     """Guards the masking: dumping settings in Python mode or unwrapping a secret would leak it here."""
     with_secret = _SettingsWithSecret(
         db=settings.db,
+        progress_role=settings.progress_role,
         embedding=settings.embedding,
         embedding_service=settings.embedding_service,
         rerank=settings.rerank,

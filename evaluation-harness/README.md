@@ -576,9 +576,9 @@ answer to whatever question is shown. On a failure Hypothesis prints the shortes
 generated requests, valid and deliberately invalid, each answer checked against the declared statuses and
 body shapes, and never a server error. It leaves out the ingestion endpoint (rewrites a stored corpus) and
 `POST /v1/admin/learners` (leaves a learner behind), and fails at once if one of them is generated anyway. Every
-request carries the mark `.fault-empty_output` (see the LLM proxy below), so the model calls of `POST /v1/ask` and
-`POST /v1/chat` cost nothing and must end as the declared 502 `llm_failed`; valid requests to these two go to
-`lumen_moths`, which the stack must serve. It takes about 45 seconds.
+request carries the mark `.fault-empty_output` (see the LLM proxy below), so the model calls of `POST /v1/ask`,
+`POST /v1/chat` and `POST /v1/examiner` cost nothing and must end as the declared 502 `llm_failed`; valid requests
+to these three go to `lumen_moths`, which the stack must serve. It takes about 45 seconds.
 
 `tests/api/test_chat.py` sends the tutor two messages of the `lumen_moths` course whose model calls are recorded. The
 reply to the first must cite passages, and a search in the trace of the same request must have returned each of

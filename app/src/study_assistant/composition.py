@@ -21,6 +21,7 @@ from study_assistant.api.auth import learner_dependency, optional_learner_depend
 from study_assistant.api.chat import chat_router
 from study_assistant.api.config import config_router
 from study_assistant.api.courses import courses_router
+from study_assistant.api.examiner import examiner_router
 from study_assistant.api.exams import exams_router
 from study_assistant.api.health import health_router
 from study_assistant.api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware, add_request_id
@@ -31,6 +32,8 @@ from study_assistant.db import Database, PostgresDatabase
 from study_assistant.embed.base import Embedder
 from study_assistant.embed.remote import RemoteEmbedder
 from study_assistant.errors import install_error_handlers
+from study_assistant.examiner.service import Examiner
+from study_assistant.exams.progress_sql import PostgresProgressQueries, ProgressQueries
 from study_assistant.exams.repository import PostgresExamStore
 from study_assistant.exams.service import ExamService, ExamStore
 from study_assistant.explain.service import Explainer
@@ -69,6 +72,7 @@ def build_app(
     upload_store: UploadStore | None = None,
     page_reader: PageReader | None = None,
     glossary_store: GlossaryStore | None = None,
+    progress_queries: ProgressQueries | None = None,
 ) -> FastAPI:
     """Build the app from ``settings``: logging first, then the courses, the database, the models and the routes.
 
@@ -77,9 +81,10 @@ def build_app(
     environment or connects anywhere: the database opens when the server starts, the embedding server is first
     called by an ingestion or a readiness check, and the model provider by the first question. Tests pass their own
     ``database``, corpus ``store``, ``embedder``, ``search_store``, ``chat_model``, ``reranker``, ``exam_store``,
-    ``learner_store``, ``upload_store``, ``glossary_store`` and the OCR ``page_reader``; otherwise the app uses
-    PostgreSQL, the embedding server, the model provider, the rerank server and OCRmyPDF with Tesseract as
-    configured in ``settings``. A given ``chat_model`` plays every role: the answers and the tutor.
+    ``learner_store``, ``upload_store``, ``glossary_store``, ``progress_queries`` and the OCR ``page_reader``;
+    otherwise the app uses PostgreSQL, the embedding server, the model provider, the rerank server and OCRmyPDF with
+    Tesseract as configured in ``settings``. A given ``chat_model`` plays every role: the answers, the tutor and the
+    examiner.
     The reranker is used only when the settings turn reranking on; otherwise none is made and a given one is unused.
 
     Every request is traced into ``tracer_provider``: the request itself, each database query, each call to the
@@ -101,6 +106,9 @@ def build_app(
     if embedder is None:
         embedder = RemoteEmbedder.from_settings(settings.embedding, settings.embedding_service, http_client)
     tutor_model = chat_model if chat_model is not None else build_chat_model(settings.llm.chat, settings, http_client)
+    examiner_model = (
+        chat_model if chat_model is not None else build_chat_model(settings.llm.examiner, settings, http_client)
+    )
     if chat_model is None:
         chat_model = build_chat_model(settings.llm.answer, settings, http_client)
     if not settings.search.rerank:
@@ -128,6 +136,13 @@ def build_app(
     glossary = glossary_store if glossary_store is not None else PostgresGlossaryStore(db)
     # The tutor searches with the same search too, as one of its tools.
     tutor = Tutor(courses, tutor_model, search, glossary, settings.chat, settings.search, tracer)
+    # SQL the examiner's model writes runs on connections of its own, as a role that reads the progress views only.
+    progress = (
+        progress_queries
+        if progress_queries is not None
+        else PostgresProgressQueries(settings.db, settings.progress_role)
+    )
+    examiner = Examiner(courses, examiner_model, exams, progress, settings.chat, tracer)
     if page_reader is None:
         page_reader = OcrmypdfReader(settings.uploads.ocr_languages.split("+"), settings.uploads.ocr_page_timeout_s)
     uploads = Uploads(
@@ -176,6 +191,7 @@ def build_app(
     app.include_router(search_router(courses, search, settings.search, learner_or_none))
     app.include_router(ask_router(courses, answerer, learner_or_none))
     app.include_router(chat_router(courses, tutor, learner_or_none))
+    app.include_router(examiner_router(courses, examiner, current_learner))
     app.include_router(exams_router(courses, exams, explainer, current_learner))
     app.include_router(uploads_router(courses, uploads, current_learner))
     app.include_router(

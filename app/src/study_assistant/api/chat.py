@@ -9,11 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from study_assistant.agent_run import StepLimitError
 from study_assistant.api.search import LearnerText
 from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
 from study_assistant.llm.providers import LlmError, LlmUnavailableError
-from study_assistant.tutor.service import ChatReply, StepLimitError, Tutor
+from study_assistant.tutor.service import ChatReply, Tutor
 
 
 class ChatRequest(BaseModel):

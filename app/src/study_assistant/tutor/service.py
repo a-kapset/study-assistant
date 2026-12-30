@@ -5,27 +5,25 @@ from typing import Any
 from uuid import UUID
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware, ModelCallLimitMiddleware
-from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.agents.structured_output import ProviderStrategy, StructuredOutputValidationError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage
 from langgraph.graph.state import CompiledStateGraph
 from opentelemetry.trace import Tracer
 from pydantic import BaseModel, ConfigDict
 
+from study_assistant.agent_run import ToolCallRecorder, ToolRecord, call_limit, run_agent, tool_records
 from study_assistant.answer.models import Citation
 from study_assistant.answer.service import EmptyAnswerError, MalformedAnswerError, citation_of
 from study_assistant.courses.models import CourseManifest
 from study_assistant.glossary.repository import FoundTerm, GlossaryStore
-from study_assistant.llm.providers import provider_errors
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import ChatSettings, SearchSettings
 from study_assistant.tracing import stage_span
-from study_assistant.tutor.prompts import tutor_agent_instructions
+from study_assistant.tutor.prompts import TOOL_FAILED, tutor_agent_instructions
 from study_assistant.tutor.tools import (
-    ToolCallRecorder,
-    ToolRecord,
+    TOOL_FAILURES,
+    LookupResult,
     ToolStatus,
     TutorContext,
     glossary_tool,
@@ -34,14 +32,6 @@ from study_assistant.tutor.tools import (
 
 # The span of the request's trace that covers the whole run of the agent: its model calls and its tool calls.
 TUTOR_SPAN = "tutor"
-
-
-class StepLimitError(Exception):
-    """The tutor used up its model calls without coming to a reply."""
-
-    def __init__(self, limit: int) -> None:
-        """Name the limit, so a reader of the error knows which setting it is about."""
-        super().__init__(f"the tutor did not come to a reply within {limit} model calls")
 
 
 class ToolCallReport(BaseModel):
@@ -99,10 +89,7 @@ class Tutor:
         self._max_model_calls = chat.max_model_calls
         searching = search_tool(search, search_settings.default_k, search_settings.min_score)
         looking_up = glossary_tool(glossary)
-        # "error": the other behaviour ends the run with a made-up message in place of a reply.
-        limit: AgentMiddleware[Any, TutorContext, Any] = ModelCallLimitMiddleware(
-            run_limit=chat.max_model_calls, exit_behavior="error"
-        )
+        recorder = ToolCallRecorder(tracer, LookupResult("error"), TOOL_FAILURES, TOOL_FAILED)
         self._agents: dict[str, CompiledStateGraph[Any, TutorContext, Any, Any]] = {}
         for course in courses.values():
             has_glossary = any(source.role == "glossary" for source in course.sources)
@@ -110,7 +97,7 @@ class Tutor:
                 model,
                 [searching, looking_up] if has_glossary else [searching],
                 system_prompt=tutor_agent_instructions(course),
-                middleware=[limit, ToolCallRecorder(tracer)],
+                middleware=[call_limit(chat.max_model_calls), recorder],
                 response_format=ProviderStrategy(_TutorReply, strict=True),
                 context_schema=TutorContext,
             )
@@ -124,12 +111,12 @@ class Tutor:
         """
         with stage_span(self._tracer, TUTOR_SPAN):
             try:
-                with provider_errors():
-                    state = await self._agents[course.id].ainvoke(
-                        {"messages": [HumanMessage(message)]}, context=TutorContext(course, learner_id)
-                    )
-            except ModelCallLimitExceededError as error:
-                raise StepLimitError(self._max_model_calls) from error
+                state = await run_agent(
+                    self._agents[course.id],
+                    [HumanMessage(message)],
+                    TutorContext(course, learner_id),
+                    self._max_model_calls,
+                )
             except StructuredOutputValidationError as error:
                 raise MalformedAnswerError from error
             final = state.get("structured_response")
@@ -138,8 +125,7 @@ class Tutor:
             text = final.reply.strip()
             if not text:
                 raise EmptyAnswerError
-        artifacts = [message.artifact for message in state["messages"] if isinstance(message, ToolMessage)]
-        records = sorted((a for a in artifacts if isinstance(a, ToolRecord)), key=lambda record: record.order)
+        records = tool_records(state["messages"], LookupResult)
         citations, invalid = _cite(final.citations, records)
         # A term looked up twice is shown once.
         terms = {record.result.term.term_id: record.result.term for record in records if record.result.term}
@@ -152,7 +138,7 @@ class Tutor:
         )
 
 
-def _cite(numbers: Sequence[int], records: Sequence[ToolRecord]) -> tuple[list[Citation], int]:
+def _cite(numbers: Sequence[int], records: Sequence[ToolRecord[LookupResult]]) -> tuple[list[Citation], int]:
     """Turn the passage numbers the model cited into citations and count the numbers no tool call returned.
 
     Two searches can return the same passage under two numbers; it is cited once.

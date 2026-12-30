@@ -5,8 +5,9 @@ valid ones and ones that break the declared rules on purpose, and checks every a
 a status the operation declares, a body of the declared shape, never a server error.
 
 Two operations are left out: ingesting a course rewrites its stored corpus, and registering a learner would leave
-a new learner behind with every request. Asking a question and writing to the tutor are included at no cost: every
-request carries a mark that makes the LLM proxy answer its model calls with an empty reply, so none is paid.
+a new learner behind with every request. Asking a question and writing to the tutor or the examiner are included at
+no cost: every request carries a mark that makes the LLM proxy answer its model calls with an empty reply, so none is
+paid.
 """
 
 import uuid
@@ -27,7 +28,7 @@ from evalharness.settings import HarnessSettings, StackSettings
 type ApiCase = schemathesis.Case[schemathesis.APIOperation[Any, Any, Any, Any]]
 
 # The operations that call a model, and the course of the stack their valid requests are sent to.
-_MODEL_OPERATIONS = {"/v1/ask", "/v1/chat"}
+_MODEL_OPERATIONS = {"/v1/ask", "/v1/chat", "/v1/examiner"}
 _COURSE = "lumen_moths"
 # Never sent by this test: ingesting rewrites a stored corpus, and registering leaves a learner behind with every
 # request.
@@ -90,13 +91,13 @@ def test_every_answer_is_what_the_api_description_declares(case: ApiCase, caller
     server error the description does not announce, for valid and for deliberately invalid input. A failure names
     the operation, shows the request as a curl command and says which declared rule the answer broke.
 
-    For asking and the tutor the empty reply of the model must end as the declared 502 "llm_failed"; every other
-    server error is a failure there too.
+    For asking, the tutor and the examiner the empty reply of the model must end as the declared 502 "llm_failed";
+    every other server error is a failure there too.
 
     Why it is worth having: the app's own tests compare answers with the models in its code, so a status that the
     code returns but the description does not list, or generated input that reaches the database and ends in a
-    500, passes there unseen. Only the description and the running app together show it. The tutor never gets a usable
-    reply here, so its successful answer is not checked by this test.
+    500, passes there unseen. Only the description and the running app together show it. The tutor and the examiner
+    never get a usable reply here, so their successful answers are not checked by this test.
     """
     operation = (case.method.upper(), case.path)
     assert operation not in _LEFT_OUT, f"{operation} must never be called by this test; its filter does not work"

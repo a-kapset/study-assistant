@@ -20,6 +20,7 @@ from study_assistant.settings import (
     EmbeddingSettings,
     LlmSettings,
     OpenAISettings,
+    ProgressRoleSettings,
     RerankSettings,
     Settings,
 )
@@ -54,6 +55,7 @@ def client() -> Iterator[TestClient]:
             password=SecretStr("integration-test-password"),
             connect_timeout_s=1,
         ),
+        progress_role=ProgressRoleSettings(password=SecretStr("integration-test-progress-password")),
         embedding=EmbeddingSettings(
             model="intfloat/multilingual-e5-small",
             revision="614241f622f53c4eeff9890bdc4f31cfecc418b3",
@@ -70,7 +72,7 @@ def client() -> Iterator[TestClient]:
             url=HttpUrl("http://reranker.invalid"),
         ),
         # Nor is the model provider called: no test here asks a question.
-        llm=LlmSettings(answer="openai/gpt-5.4-mini", chat="openai/gpt-5.4-mini"),
+        llm=LlmSettings(answer="openai/gpt-5.4-mini", chat="openai/gpt-5.4-mini", examiner="openai/gpt-5.4-mini"),
         openai=OpenAISettings(
             api_key=SecretStr("integration-test-openai-key"), base_url=HttpUrl("http://llm.invalid/v1")
         ),

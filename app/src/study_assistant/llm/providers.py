@@ -13,6 +13,7 @@ import httpx2
 import openai
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI
 
@@ -124,6 +125,19 @@ def provider_errors() -> Generator[None]:
         raise LlmUnreadableReplyError from error
     except ModelRefusalError as error:
         raise LlmRefusedError from error
+
+
+def final_text(reply: BaseMessage) -> str:
+    """Return the text of a model's reply that is meant for the reader.
+
+    OpenAI marks the parts of a reply as "commentary" or "final_answer" and sometimes sends both, even with the same
+    words; the message's own ``text`` joins them. The commentary is left out here. A reply without marks is returned
+    whole.
+    """
+    if isinstance(reply.content, str):
+        return reply.content
+    parts = [{"type": "text", "text": part} if isinstance(part, str) else part for part in reply.content]
+    return "".join(part["text"] for part in parts if part.get("type") == "text" and part.get("phase") != "commentary")
 
 
 async def ainvoke[Input, Output](runnable: Runnable[Input, Output], value: Input) -> Output:

@@ -47,7 +47,7 @@ app/
 │   ├── tracing.py          # OpenTelemetry: the OTLP exporter and the span of each stage of our own code
 │   ├── errors.py           # the error envelope and the handlers that use it
 │   ├── db.py               # Database protocol and the PostgreSQL pool, opened at startup, closed at shutdown
-│   ├── migrate.py          # one-shot migration run: applies new SQL files, the embedding space's vector table, the two roles
+│   ├── migrate.py          # one-shot migration run: applies new SQL files, the embedding space's vector table, the three roles
 │   ├── ingest_courses.py   # one-shot ingestion run: asks the running app to ingest every course it serves; exit 1 if any failed
 │   ├── migrations/         # numbered SQL files (001_vector.sql, 002_corpus.sql, ...), applied in order
 │   ├── courses/            # courses as data: nothing course-specific lives in the code
@@ -77,10 +77,15 @@ app/
 │   ├── glossary/           # a course's terms
 │   │   ├── terms.py        # the term file (one term per JSON line) and its reader; the form names are compared in
 │   │   └── repository.py   # the glossary table: replace a course's terms, find one by its name or synonym
+│   ├── agent_run.py        # what both agents share: the limit of model calls, typed failures, one record and one span per tool call
 │   ├── tutor/              # the tutor: an agent that chooses its own tools
 │   │   ├── prompts.py      # its instructions, the descriptions of its tools, the texts of their results
-│   │   ├── tools.py        # course search and term lookup for the course and learner of the request; one record and one span per call
-│   │   └── service.py      # one agent per course, the limit of model calls, the reply with its citations
+│   │   ├── tools.py        # course search and term lookup for the course and learner of the request
+│   │   └── service.py      # one agent per course, the reply with its citations
+│   ├── examiner/           # the examiner: an agent that runs practice by message and reads the learner's results
+│   │   ├── prompts.py      # its instructions, the descriptions of its tools and of the views a query may read
+│   │   ├── tools.py        # start a session, get a question, submit an answer, query the progress; calls run one after another
+│   │   └── service.py      # one agent per course; checks the session and question of the request, the reply with the open question
 │   ├── explain/            # explanations of wrongly answered practice questions
 │   │   ├── prompts.py      # the instructions, the escaped question block (stem, options, key, selection) and the search query
 │   │   └── service.py      # searches the course for the question, declines without a model call, structured reply, the passages shown
@@ -95,7 +100,8 @@ app/
 │   │   ├── bank.py         # the common bank format (one question per JSON line) and its reader; a bad line names its number and a reason code
 │   │   ├── loader.py       # every bank file a manifest lists, as one checked list of questions
 │   │   ├── service.py      # sessions: which questions, checking an answer once, the result by the course's pass mark, progress per objective
-│   │   └── repository.py   # the SQL behind banks, sessions and the answer log
+│   │   ├── repository.py   # the SQL behind banks, sessions and the answer log
+│   │   └── progress_sql.py # runs SQL a model wrote over one learner's results in one course, under a role that reads two views
 │   └── api/                # HTTP layer: one router factory per group of endpoints, plus middleware
 │       ├── middleware.py   # request id on every request; unhandled exceptions become a 500 envelope
 │       ├── health.py
@@ -103,6 +109,7 @@ app/
 │       ├── search.py       # POST /v1/search
 │       ├── ask.py          # POST /v1/ask
 │       ├── chat.py         # POST /v1/chat
+│       ├── examiner.py     # POST /v1/examiner
 │       ├── auth.py         # the learner behind a request, from its "Authorization: Bearer" key; required or optional
 │       ├── uploads.py      # a learner's uploads: add, list, read, delete
 │       ├── exams.py        # practice sessions and progress, for the learner whose key the request carries
@@ -140,7 +147,8 @@ curl.exe -i http://127.0.0.1:8000/ready
 ```
 
 The stack starts in order: the database, then `migrate`, a one-shot run of the same image that applies new
-migration files as the database owner and prepares the app's role and the read-only role; next to it
+migration files as the database owner and prepares the app's role, the read-only role and the role of the
+queries a model writes; next to it
 `model-check` checks the model files, and `embedder` and `reranker` load their models; then the app, only after
 `migrate` has exited without an error and both model servers are healthy. `--wait` returns once the database, the
 model servers and the app are healthy (the app counts as healthy when `/ready` answers 200); `docker compose ps -a` shows `migrate`
@@ -194,9 +202,9 @@ docker compose cp db:/tmp/db.dump "backups/db-$(Get-Date -Format yyyyMMdd-HHmm).
 docker compose exec db rm /tmp/db.dump
 ```
 
-A dump is restored into an empty volume. The migration run first creates the tables and the two roles the dump
-grants rights to, so the stack must use the same role names (`DB_APP_USER`, `DB_READER_USER`); `--clean
---if-exists` then replaces those empty tables with the dump's, in one transaction:
+A dump is restored into an empty volume. The migration run first creates the tables and the three roles the dump
+grants rights to, so the stack must use the same role names (`DB_APP_USER`, `DB_READER_USER`,
+`DB_PROGRESS_USER`); `--clean --if-exists` then replaces those empty tables with the dump's, in one transaction:
 
 ```powershell
 docker compose down -v
@@ -264,6 +272,8 @@ none. `GET /v1/config` shows the effective values with every secret masked.
 The migration run (`python -m study_assistant.migrate`) reads the same database variables with the owner's
 user and password, plus `APP_SERVER_ROLE__NAME` / `APP_SERVER_ROLE__PASSWORD` for the app's role and
 `APP_READER_ROLE__NAME` / `APP_READER_ROLE__PASSWORD` for the read-only role; the app server refuses these.
+`APP_PROGRESS_ROLE__NAME` / `APP_PROGRESS_ROLE__PASSWORD` go to both: the migration run creates this role, and the
+app server connects as it for the queries a model writes.
 The app server needs `APP_ADMIN__API_KEY` (at least 16 characters) and does not start without it, and the same
 holds for the model provider's key `APP_OPENAI__API_KEY`.
 
@@ -295,10 +305,11 @@ PostgreSQL plans the query. A space that is already registered is left as it is;
 length stops the run. A new model, revision or prefix is a new space with its own table, so vectors of two models
 are never mixed, and the tables of earlier spaces stay.
 
-After that, the run creates two roles or resets their passwords, each starting from no table rights:
+After that, the run creates three roles or resets their passwords, each starting from no table rights:
 the app's role (`DB_APP_USER`) may select, insert, update and delete rows of every table and only read the
-journal and the space registry; the read-only role (`DB_READER_USER`) may only select. The app connects as its
-role, so it cannot create, alter or drop anything; only the migration run uses the owner.
+journal and the space registry; the read-only role (`DB_READER_USER`) may only select; the progress role
+(`DB_PROGRESS_USER`) may only select from the two views below. The app connects as its role, so it cannot create,
+alter or drop anything; only the migration run uses the owner.
 
 Every row carries its course id; a document's sections, objectives and chunks are deleted with it, and a chunk's
 vectors with the chunk.
@@ -308,6 +319,12 @@ key), `bank_items` (a course's questions; one that left the bank is marked `reti
 that hold it stay readable), `exam_sessions` and `exam_session_items` (a learner's session and its questions in
 order) and `exam_answers`, the answer log: one row per answered question of a session, with whether it was correct
 and the objective it tested, fixed when the answer is given. Progress is a sum over that log.
+
+Two views, `learner_answers` and `learner_sessions`, show the results of one learner in one course, never a
+question's key. The learner and the course are settings of the connection (`app.learner_id`, `app.course_id`);
+without them the views are empty. They exist for SQL a model writes (see "Examiner"). So that such SQL cannot change
+the two settings and read in the same statement, the migration takes the function `set_config` and the language
+PL/pgSQL from every role but the owner.
 
 ```mermaid
 erDiagram
@@ -591,6 +608,51 @@ The tutor's model is set in `APP_LLM__CHAT`. `APP_CHAT__MAX_MODEL_CALLS` limits 
 tutor that reaches the limit is a 502 `step_limit_reached`, never a reply. Failures of the model provider answer as
 in "Ask". A message costs at least one paid call, and one more for every round of tool calls.
 
+## Examiner
+
+`POST /v1/examiner` lets a learner practise and ask about their own results in plain words. It needs the learner's
+key, as every practice endpoint. The body holds `course_id` and `message` and, to go on with a practice, the
+`session_id` and the question's `item_id` from the last reply; the examiner remembers no earlier message:
+
+```json
+{"reply": "...", "session_id": "0b6c...",
+ "question": {"item_id": "...", "stem": "...", "options": [{"id": "a", "text": "..."}], "select": 1},
+ "tool_calls": [{"tool": "start_session", "status": "ok"}]}
+```
+
+`question` is the question that waits for an answer, as it is stored, without its key. The client shows it under the
+reply: the model is told only that a question is open, not its text, because a model that writes it out can show
+another one than the app waits for.
+
+| Tool | What it does |
+|---|---|
+| `start_session` | Starts a session as `POST /v1/exams/sessions` does and opens its first question |
+| `get_question` | Opens the first question of the current session without an answer |
+| `submit_answer` | Stores the learner's answer to the question the request names, once, and opens the next question; the key reaches the model only after the answer is stored |
+| `query_progress` | Runs one SQL query the model wrote over the views `learner_answers` and `learner_sessions` |
+
+The learner, the course and the question come from the request, never from the model. An answer is stored only when
+the message names every chosen option by its id or its text. This rule cannot tell the article "a" from the option
+`a`, nor a doubt that names an option from an answer; there only the model's judgement decides. A message sent twice
+stores one answer.
+
+The text of a query is not inspected; the database limits it. It runs on a connection of its own as the progress
+role, read-only, one statement, at most 2 seconds and 50 rows. It can still read the database's system catalog,
+which holds names and no learner's results.
+
+Every call has a status: `ok`, `empty` (nothing to return), `denied` (refused: a query past the views, an option the
+message does not name, another answer to an answered question) or `error` (it failed or was called wrongly). None
+of them fails the request.
+
+The examiner's model is set in `APP_LLM__EXAMINER`; the limit of model calls and the failures of the provider are
+those of "Chat". An answer stored before a failure stays stored, and sending the message again is safe.
+
+```powershell
+# $auth is the header of "Practice exams".
+'{"course_id": "lumen_moths", "message": "I want to practise two questions"}' | Set-Content examiner.json
+curl.exe -s -X POST -H $auth -H "Content-Type: application/json" --data-binary "@examiner.json" http://127.0.0.1:8000/v1/examiner
+```
+
 ## Uploads
 
 A learner can add their own PDF files to a course. The passages of an upload are used only by that learner's
@@ -654,6 +716,7 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
 | `POST` | `/v1/search` | The passages of a course closest to a question: `status` (`ok` / `empty` / `degraded`) and `degraded_reason`, `hits` with score, rank and `origin` (`course` / `upload`), with a learner's key also from that learner's uploads (401 for a key of no learner), the `strategy`, `reranked`, `k`, `min_score` and `embedding_space` used; 404 for a course not served, 409 for a course not fully embedded, 502 when the embedding or rerank server answers with an error (see "Search") |
 | `POST` | `/v1/ask` | An answer to a question about a course: `answer`, `abstain_reason`, `citations` (passage, section, file, pages, `origin`), `invalid_citations`; with a learner's key also from that learner's uploads (401 for a key of no learner); grounded on the course's passages or not by `APP_ASK__MODE`; 404 for a course not served, 409 / 502 when the search cannot run, 502 / 503 when the model provider fails (see "Ask") |
 | `POST` | `/v1/chat` | The tutor's reply to one message about a course: `reply`, `citations`, `invalid_citations`, `terms`, `tool_calls` (tool and status); with a learner's key its search also covers that learner's uploads (401 for a key of no learner); 404 for a course not served, 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Chat") |
+| `POST` | `/v1/examiner` | The examiner's reply to one message about practice or the learner's own results (`Authorization: Bearer <key>`, otherwise 401): `reply`, `session_id`, the open `question` without its key, `tool_calls` (tool and status); 404 for a course not served, `session_not_found`, `item_not_in_session`; 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Examiner") |
 | `POST` | `/v1/admin/courses/{course_id}/ingest` | Ingest a course (needs the `X-Admin-Key` header, otherwise 401): per-file outcome, removed files, stored counts, embedding space and vector count, and `question_bank_items`, the questions its bank now offers, and `glossary_terms`, its stored terms; 422 `question_bank_invalid` or `glossary_invalid` for a file that cannot be used, with nothing written |
 | `POST` | `/v1/admin/learners` | Register a learner (needs the `X-Admin-Key` header): `learner_id` and the `api_key` its requests carry, shown only here |
 | `DELETE` | `/v1/admin/learners/{learner_id}` | Remove a learner with every session and answer it has (needs the `X-Admin-Key` header): 204; its key opens nothing afterwards; 404 for a learner that does not exist |
@@ -703,8 +766,12 @@ request, one for each database query and each call to the embedding server and t
 each stage of our own code, such as `search` and `generate_answer`. A retried model call shows as several call spans
 inside `generate_answer`. A chat has one `tutor` span with its model calls and one `execute_tool` span per tool call,
 which holds the tool (`gen_ai.tool.name`), its place (`tool.order`), `tool.status` and the ids of the passages or the
-term it returned (`tool.returned_ids`), never its arguments: the model writes them from the learner's words. A stage that fails ends with the status ERROR and the error's class in `error.type`;
-error messages, query values and request bodies are never written to a span, so a trace holds no question text.
+term it returned (`tool.returned_ids`), never its arguments: the model writes them from the learner's words. A message
+to the examiner has an `examiner` span with the same `execute_tool` spans; a call of `query_progress` also holds the
+SQL the model wrote (`db.query.text`), so that a refused query shows what was attempted.
+A stage that fails ends with the status ERROR and the error's class in `error.type`; error messages, query values and
+request bodies are never written to a span. So a trace holds no text of a learner, except words the model copied
+into its SQL.
 
 Every response names its trace in the standard
 [`traceresponse`](https://www.w3.org/TR/trace-context-2/#traceresponse-header) header
@@ -749,7 +816,9 @@ asked course only, with their similarity, and a course's coverage by vectors per
 `tests/integration/test_exam_sql.py` runs practice sessions on the real tables: a question that left the bank,
 a session asked for by another learner, two answers to one question (also sent at the same time), progress next
 to other learners' and other courses' answers, a learner found by its key, and a removed learner's rows gone
-while another learner's stay. The tests start a
+while another learner's stay. `tests/integration/test_progress_sql.py` sends queries as a model could write them:
+changes, reads past the two views, attempts to choose another learner, a query without end;
+`tests/integration/test_examiner_sql.py` shows that the running app sends them as the progress role. The tests start a
 throwaway container of the stack's database image with Testcontainers, prepare it
 with the app's own migration run and remove it at the end; the stack's database is never touched. They need
 Docker running and nothing else:
@@ -760,7 +829,7 @@ poetry run pytest -m database
 
 A plain `pytest` leaves them out (marker `database`); without Docker they fail, never skip. Run them after any
 change of the SQL in `ingest/repository.py`, `retrieval/repository.py`, `exams/repository.py` or
-`learners/repository.py`, of `migrate.py` or of a migration file.
+`learners/repository.py`, of `exams/progress_sql.py`, of `migrate.py` or of a migration file.
 
 ### Reference vectors
 

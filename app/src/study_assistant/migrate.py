@@ -1,7 +1,8 @@
 """Database migrations: numbered SQL files applied in order by a one-shot run before the app server starts.
 
 Run as ``python -m study_assistant.migrate`` with the database owner's connection. The run applies every file
-the database has not seen yet, then prepares the role the app server connects as and a read-only role.
+the database has not seen yet, then prepares the role the app server connects as, a read-only role and the role that
+queries written by a language model run as.
 The app server itself never changes the schema and never knows the owner's password.
 """
 
@@ -19,9 +20,11 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from study_assistant.embed.base import EmbeddingSpace
+from study_assistant.exams.progress_sql import PROGRESS_VIEWS
 from study_assistant.logging_setup import configure_logging
 from study_assistant.settings import (
     DbSettings,
+    ProgressRoleSettings,
     ReaderRoleSettings,
     RoleSettings,
     ServerRoleSettings,
@@ -174,6 +177,15 @@ def prepare_reader_role(conn: psycopg.Connection, role: ReaderRoleSettings, owne
         conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA public TO {}").format(name))
 
 
+def prepare_progress_role(conn: psycopg.Connection, role: ProgressRoleSettings, owner: str) -> None:
+    """Create the role of the queries a language model writes, or set its password if it exists, and let it read the
+    progress views only: no table, so no row of another learner."""
+    with conn.transaction():
+        name = _login_role(conn, role, owner)
+        views = sql.SQL(", ").join(sql.Identifier(view) for view in PROGRESS_VIEWS)
+        conn.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(views, name))
+
+
 def _login_role(conn: psycopg.Connection, role: RoleSettings, owner: str) -> sql.Identifier:
     """Create the login role or reset its password, and take back every table right it was given before.
 
@@ -192,7 +204,7 @@ def _login_role(conn: psycopg.Connection, role: RoleSettings, owner: str) -> sql
 
 
 def main() -> int:
-    """Apply the migrations, prepare the configured embedding space and the two roles; return the exit code."""
+    """Apply the migrations, prepare the configured embedding space and the three roles; return the exit code."""
     settings = load_migration_settings()
     configure_logging(settings.log_level)
     log = structlog.get_logger().bind(git_commit=settings.git_commit)
@@ -205,6 +217,7 @@ def main() -> int:
             space_created = prepare_embedding_space(conn, space, settings.embedding.dimension)
             prepare_server_role(conn, settings.server_role, owner=settings.db.user)
             prepare_reader_role(conn, settings.reader_role, owner=settings.db.user)
+            prepare_progress_role(conn, settings.progress_role, owner=settings.db.user)
     except (MigrationError, psycopg.Error) as exc:
         log.error("migration_failed", error=str(exc))
         return 1
@@ -216,6 +229,7 @@ def main() -> int:
         embedding_space_created=space_created,
         server_role=settings.server_role.name,
         reader_role=settings.reader_role.name,
+        progress_role=settings.progress_role.name,
     )
     return 0
 

@@ -14,6 +14,7 @@ from study_assistant.settings import (
     LlmSettings,
     MigrationSettings,
     OpenAISettings,
+    ProgressRoleSettings,
     ReaderRoleSettings,
     RerankSettings,
     ServerRoleSettings,
@@ -37,6 +38,7 @@ EMBEDDING_SERVICE_URL = "http://embedder:8080"
 ANSWER_MODEL = "openai/gpt-5.4-mini"
 # Another model than the answer model, so a value read into the wrong role shows.
 CHAT_MODEL = "openai/gpt-5.4"
+EXAMINER_MODEL = "openai/gpt-5.4-nano"
 RERANK_ENV = {
     "APP_RERANK__MODEL": "cross-encoder/ms-marco-MiniLM-L6-v2",
     "APP_RERANK__REVISION": "233902d25c440f23af6f7d6e94d2946bac0bee0a",
@@ -54,7 +56,8 @@ def _set_embedding_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _set_app_server_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Set every variable the app server needs and nothing more: password, admin key, embedding model and server,
-    reranking model and server, answer model and the model provider's key."""
+    reranking model and server, the model of each role, the model provider's key and the password
+    of the role that a model's queries run as."""
     monkeypatch.setenv("APP_DB__PASSWORD", "from-env")
     monkeypatch.setenv("APP_ADMIN__API_KEY", "admin-key-from-env")
     _set_embedding_env(monkeypatch)
@@ -63,6 +66,8 @@ def _set_app_server_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("APP_LLM__ANSWER", ANSWER_MODEL)
     monkeypatch.setenv("APP_LLM__CHAT", CHAT_MODEL)
+    monkeypatch.setenv("APP_LLM__EXAMINER", EXAMINER_MODEL)
+    monkeypatch.setenv("APP_PROGRESS_ROLE__PASSWORD", "progress-password-from-env")
     monkeypatch.setenv("APP_OPENAI__API_KEY", "openai-key-from-env")
 
 
@@ -98,6 +103,8 @@ def test_settings_are_read_from_app_variables(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("APP_SEARCH__RERANK", "true")
     monkeypatch.setenv("APP_LLM__ANSWER", ANSWER_MODEL)
     monkeypatch.setenv("APP_LLM__CHAT", CHAT_MODEL)
+    monkeypatch.setenv("APP_LLM__EXAMINER", EXAMINER_MODEL)
+    monkeypatch.setenv("APP_PROGRESS_ROLE__PASSWORD", "progress-password-from-env")
     monkeypatch.setenv("APP_CHAT__MAX_MODEL_CALLS", "7")
     monkeypatch.setenv("APP_OPENAI__API_KEY", "openai-key-from-env")
     monkeypatch.setenv("APP_OPENAI__BASE_URL", "http://llm-proxy:8090/v1")
@@ -121,7 +128,8 @@ def test_settings_are_read_from_app_variables(monkeypatch: pytest.MonkeyPatch) -
         timeout_seconds=7,
     )
     assert settings.search.rerank is True
-    assert settings.llm == LlmSettings(answer=ANSWER_MODEL, chat=CHAT_MODEL)
+    assert settings.llm == LlmSettings(answer=ANSWER_MODEL, chat=CHAT_MODEL, examiner=EXAMINER_MODEL)
+    assert settings.progress_role.password.get_secret_value() == "progress-password-from-env"
     assert settings.chat.max_model_calls == 7
     assert settings.openai == OpenAISettings(
         api_key=SecretStr("openai-key-from-env"), base_url=HttpUrl("http://llm-proxy:8090/v1"), timeout_seconds=20
@@ -235,6 +243,7 @@ def test_migration_settings_read_owner_role_and_image_commit(monkeypatch: pytest
     monkeypatch.setenv("APP_DB__PASSWORD", "owner-password")
     monkeypatch.setenv("APP_SERVER_ROLE__PASSWORD", "app-password")
     monkeypatch.setenv("APP_READER_ROLE__PASSWORD", "reader-password")
+    monkeypatch.setenv("APP_PROGRESS_ROLE__PASSWORD", "progress-password")
     _set_embedding_env(monkeypatch)
 
     settings = load_migration_settings()
@@ -245,17 +254,25 @@ def test_migration_settings_read_owner_role_and_image_commit(monkeypatch: pytest
     assert settings.server_role.password.get_secret_value() == "app-password"
     assert settings.reader_role.name == "app_ro"
     assert settings.reader_role.password.get_secret_value() == "reader-password"
+    assert settings.progress_role.name == "progress_ro"
+    assert settings.progress_role.password.get_secret_value() == "progress-password"
     assert settings.embedding.revision == REVISION
 
 
 @pytest.mark.covers("US-001", "AC-9")
-def test_one_name_for_both_roles_is_refused() -> None:
-    """Guards the distinct names: one role given both sets of grants would end up with whichever ran last."""
+@pytest.mark.parametrize(
+    ("server", "reader", "progress"),
+    [("shared", "shared", "progress_ro"), ("app_rw", "shared", "shared"), ("shared", "app_ro", "shared")],
+)
+def test_one_name_for_two_roles_is_refused(server: str, reader: str, progress: str) -> None:
+    """Guards the distinct names of the three roles, pair by pair: one role given two sets of grants would end up with
+    whichever ran last."""
     with pytest.raises(ValidationError, match="same name 'shared'"):
         MigrationSettings(
             db=DbSettings(password=SecretStr("owner-password")),
-            server_role=ServerRoleSettings(name="shared", password=SecretStr("app-password")),
-            reader_role=ReaderRoleSettings(name="shared", password=SecretStr("reader-password")),
+            server_role=ServerRoleSettings(name=server, password=SecretStr("app-password")),
+            reader_role=ReaderRoleSettings(name=reader, password=SecretStr("reader-password")),
+            progress_role=ProgressRoleSettings(name=progress, password=SecretStr("progress-password")),
             embedding=EmbeddingSettings.model_validate(_embedding()),
         )
 
@@ -400,17 +417,18 @@ def test_embedding_service_timeout_must_be_positive_and_at_most_five_minutes(tim
 
 
 @pytest.mark.covers("US-009", "AC-2")
-@pytest.mark.parametrize("role", ["answer", "chat"])
+@pytest.mark.parametrize("role", ["answer", "chat", "examiner"])
 @pytest.mark.parametrize("model", ["gpt-5.4-mini", "openai/", "/gpt-5.4-mini", "OpenAI/gpt-5.4-mini", "openai/gpt 5"])
 def test_the_model_of_a_role_must_be_provider_slash_model(model: str, role: str) -> None:
     """Gives one role a model without a provider, without a model name, with a capital in the provider or with a space,
-    while the other role is valid, and expects each to be refused at startup.
+    while the other roles are valid, and expects each to be refused at startup.
 
     Catches a looser format: a model name without "openai/" would leave the provider to be guessed, and a value
     with a space would reach the provider and fail only at the first question.
     """
     with pytest.raises(ValidationError, match=role) as error:
-        LlmSettings.model_validate({"answer": ANSWER_MODEL, "chat": CHAT_MODEL} | {role: model})
+        valid = {"answer": ANSWER_MODEL, "chat": CHAT_MODEL, "examiner": EXAMINER_MODEL}
+        LlmSettings.model_validate(valid | {role: model})
 
     assert error.value.error_count() == 1, f"{model!r} should be refused only for its format: {error.value}"
 

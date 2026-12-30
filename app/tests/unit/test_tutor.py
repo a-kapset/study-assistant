@@ -16,6 +16,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import NoOpTracer, StatusCode, Tracer
 
+from study_assistant.agent_run import TOOL_SPAN, UNKNOWN_TOOL, StepLimitError
 from study_assistant.courses.registry import load_courses
 from study_assistant.embed.remote import EmbeddingServiceRequestError, EmbeddingServiceUnavailableError
 from study_assistant.glossary.terms import GlossaryTerm
@@ -24,8 +25,8 @@ from study_assistant.retrieval.repository import Coverage, Passage
 from study_assistant.retrieval.rerank import RerankServiceUnavailableError
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import ChatSettings, SearchSettings, Settings
-from study_assistant.tutor.service import ChatReply, StepLimitError, Tutor
-from study_assistant.tutor.tools import GLOSSARY_TOOL, SEARCH_TOOL, TOOL_SPAN, UNKNOWN_TOOL
+from study_assistant.tutor.service import ChatReply, Tutor
+from study_assistant.tutor.tools import GLOSSARY_TOOL, SEARCH_TOOL
 
 from .conftest import (
     PASSAGE,

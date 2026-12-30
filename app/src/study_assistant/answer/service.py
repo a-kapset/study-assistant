@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from study_assistant.answer.models import AbstainReason, Answer, Citation
 from study_assistant.answer.prompts import grounded_instructions, passages_block, tutor_instructions
 from study_assistant.courses.models import CourseManifest
-from study_assistant.llm.providers import LlmError, ainvoke
+from study_assistant.llm.providers import LlmError, ainvoke, final_text
 from study_assistant.retrieval.models import SearchHit
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import AskSettings, SearchSettings
@@ -103,7 +103,7 @@ class Answerer:
         messages: list[BaseMessage] = [SystemMessage(tutor_instructions(course)), HumanMessage(question)]
         with stage_span(self._tracer, GENERATE_SPAN):
             reply = await ainvoke(self._model, messages)
-            text = reply.text.strip()
+            text = final_text(reply).strip()
             if not text:
                 raise EmptyAnswerError
             return text
