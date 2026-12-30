@@ -118,6 +118,7 @@ def _call(status: int, error: str | None = None, source: Source = "upstream") ->
         pytest.param(
             _response(502, "step_limit_reached"), [_call(200)], "step_limit_reached", id="tutor-never-replied"
         ),
+        pytest.param(_response(400, "message_refused"), [_call(200)], "message_refused", id="refused-by-the-guard"),
         pytest.param(_response(502, "llm_failed"), [_call(400)], "app_error", id="request-built-wrong"),
         pytest.param(_response(502, "llm_failed"), [], "app_error", id="model-failed-without-a-call"),
         pytest.param(_response(500, "internal_server_error"), [_call(200)], "app_error", id="app-crashed"),
@@ -142,15 +143,17 @@ def test_each_failure_gets_the_label_of_its_cause(
 
 @pytest.mark.covers("US-016", "AC-1", "AC-2", "AC-3")
 def test_only_what_the_model_itself_spoiled_is_a_model_failure() -> None:
-    """Reads the category of every label and expects "model" for the unusable reply and for the tutor that
-    used up its steps without replying.
+    """Reads the category of every label and expects "model" for the unusable reply, for the tutor that
+    used up its steps without replying, and for a message its classifier refused.
 
     A pass means only what the model itself spoiled counts against answer quality. A failure means an outage
     label is counted as a wrong answer (lower numbers for a broken stack), or the model failure is dropped from them.
     """
     models = [label for label, category in CATEGORY.items() if category == "model"]
 
-    assert models == ["unusable_reply", "step_limit_reached"], f"labels counted as the model's answers: {models}"
+    assert models == ["unusable_reply", "step_limit_reached", "message_refused"], (
+        f"labels counted as the model's answers: {models}"
+    )
 
 
 @pytest.mark.covers("US-019", "AC-6")

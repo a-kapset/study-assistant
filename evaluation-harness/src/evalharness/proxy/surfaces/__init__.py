@@ -58,3 +58,6 @@ class Surface(Protocol):
 
     def fault_reply(self, kind: FaultKind, body: bytes) -> tuple[int, bytes]:
         """Return the status and body the provider would send for the failure ``kind``."""
+
+    def pass_reply(self, body: bytes) -> bytes | None:
+        """Return a classifier's reply that lets the message through; None for an API whose models write replies."""

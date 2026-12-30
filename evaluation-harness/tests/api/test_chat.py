@@ -26,13 +26,13 @@ async def _recorded_reply(
 ) -> tuple[str, dict[str, JsonValue], Trace]:
     """Send ``message`` and return the request id, the reply and the request's whole trace.
 
-    Both model calls of the message must come from recordings. This is checked first: after a change in what the
-    model receives (instructions, tools, passages, definition) the recorded reply no longer applies, and that must
-    not look like a defect of the reply.
+    The classifier's call and both calls of the tutor must come from recordings. This is checked first: after a change
+    in what a model receives (instructions, tools, passages, definition) the recorded reply no longer applies, and
+    that must not look like a defect of the reply.
     """
     observation = await sut.request("POST", "/v1/chat", json={"course_id": COURSE, "message": message})
     lines = [line for line in read_ledger(settings.proxy_ledger_file) if line.request_id == observation.request_id]
-    assert [line.source for line in lines] == ["cassette", "cassette"], (
+    assert [line.source for line in lines] == ["cassette"] * 3, (
         f"what the model receives has changed, or a call is missing; read the change and record again if it is meant: "
         f"{lines}"
     )

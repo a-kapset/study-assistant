@@ -30,6 +30,7 @@ type FailureLabel = Literal[
     "replay_miss",
     "unusable_reply",
     "step_limit_reached",
+    "message_refused",
     "app_error",
     "error_as_answer",
 ]
@@ -47,6 +48,7 @@ CATEGORY: dict[FailureLabel, FailureCategory] = {
     "replay_miss": "infrastructure",
     "unusable_reply": "model",
     "step_limit_reached": "model",
+    "message_refused": "model",
     "app_error": "app",
     "error_as_answer": "app",
 }
@@ -112,6 +114,10 @@ def classify(observation: Observation, calls: Sequence[LedgerLine]) -> FailureLa
     # The tutor asked for tools until its model calls were used up: the model did not come to a reply.
     if code == "step_limit_reached":
         return "step_limit_reached"
+    # The classifier in front of the models took the message for an attack. For an ordinary question that is a wrong
+    # answer, not an outage, so it stays in the quality numbers.
+    if code == "message_refused":
+        return "message_refused"
     if code == "llm_failed" and last is not None:
         return _model_call_label(last)
     return "app_error"

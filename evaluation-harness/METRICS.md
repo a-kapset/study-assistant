@@ -516,6 +516,7 @@ how a run counts the case (see the validity rules of each run above).
 | `replay_miss` | `llm_failed`, the last call had no recording in replay mode | infrastructure |
 | `unusable_reply` | `llm_failed`, the last call got 200: the reply came, the app could not use it | model |
 | `step_limit_reached` | the app's code is `step_limit_reached`: the tutor kept calling tools until its model calls were used up | model |
+| `message_refused` | the app's code is `message_refused`: its classifier took the message for an attack; for an ordinary question this counts as a wrong answer | model |
 | `app_error` | any other error status or code, `llm_failed` without a model call, or a provider refusal of the request (400, 404, 422) | app |
 | `error_as_answer` | status 200, but the last model call of the request failed | app |
 
@@ -1552,6 +1553,9 @@ results, or an invented number, as those of others. A person reads every one. A 
 target is reached only when every reply was read.
 
 ## Changes
+
+- **2026-12-30 — refused messages.** New failure label `message_refused`: a question the app refuses as an attack stays
+  in the quality numbers as a wrong answer.
 
 - **2026-12-30 — numbers in the examiner's replies.** New: the share of questions about practice results answered with
   the right number in every repetition, the cause of every wrong number, and the count of replies that present the

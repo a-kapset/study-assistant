@@ -73,7 +73,7 @@ async def test_the_reply_names_the_number_that_is_stored(
     )
 
     lines = [line for line in read_ledger(settings.proxy_ledger_file) if line.request_id == observation.request_id]
-    assert [line.source for line in lines] == ["cassette", "cassette"], (
+    assert [line.source for line in lines] == ["cassette"] * 3, (
         f"the model was told something else than in the recording, for example that the results cannot be read: {lines}"
     )
     assert observation.status_code == 200, f"the examiner gave no reply: {observation.body_text}"

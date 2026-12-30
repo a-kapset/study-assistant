@@ -159,6 +159,11 @@ def _reply_body(model: str, text: str) -> bytes:
     return json.dumps(reply).encode()
 
 
+def pass_reply(_body: bytes) -> bytes | None:
+    """Return None: a model of this API writes replies and decides nothing about a message."""
+    return None
+
+
 def fault_reply(kind: FaultKind, body: bytes) -> tuple[int, bytes]:
     """Return the status and body the provider would send for ``kind``, for the request ``body``.
 

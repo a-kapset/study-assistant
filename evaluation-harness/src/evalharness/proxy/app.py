@@ -15,11 +15,11 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from evalharness.proxy.cassettes import Cassette, CassetteStore
-from evalharness.proxy.faults import fault_of
+from evalharness.proxy.faults import fault_of, is_decision_fault
 from evalharness.proxy.keys import is_fresh, repetition_of, request_key
 from evalharness.proxy.ledger import Ledger, LedgerLine, Source
 from evalharness.proxy.prices import call_cost, load_prices
-from evalharness.proxy.surfaces import ReplyFacts, Surface, anthropic_messages, openai_responses
+from evalharness.proxy.surfaces import ReplyFacts, Surface, anthropic_messages, openai_decisions, openai_responses
 from evalharness.settings import ProxySettings
 
 
@@ -55,6 +55,11 @@ def build_proxy(settings: ProxySettings, transport: httpx2.AsyncBaseTransport | 
         _Upstream(
             openai_responses,
             str(settings.upstream_url).rstrip("/") + openai_responses.UPSTREAM_PATH,
+            settings.upstream_api_key.get_secret_value(),
+        ),
+        _Upstream(
+            openai_decisions,
+            str(settings.upstream_url).rstrip("/") + openai_decisions.UPSTREAM_PATH,
             settings.upstream_api_key.get_secret_value(),
         ),
         _Upstream(anthropic_messages, anthropic_messages.UPSTREAM_URL, settings.anthropic_api_key.get_secret_value()),
@@ -118,7 +123,11 @@ def build_proxy(settings: ProxySettings, transport: httpx2.AsyncBaseTransport | 
             call = _Call(request_id, key, surface.requested_model(body), surface.prompt_sha256(body), started)
             # Before the recordings: a fault asked for by a test must win over a reply recorded for the same request.
             fault = fault_of(request_id)
-            if fault is not None:
+            passing = surface.pass_reply(body) if fault is not None else None
+            if fault is not None and passing is not None and not is_decision_fault(request_id):
+                # The fault is for the model that replies, so the classifier before it must let the message through.
+                return successful_reply(surface, call, "fault", passing.decode("utf-8"))
+            if fault is not None and is_decision_fault(request_id) == (passing is not None):
                 status, fault_body = surface.fault_reply(fault, body)
                 if status != 200:
                     return failed_reply(surface, call, "fault", status, fault_body)

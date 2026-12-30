@@ -5,9 +5,9 @@ valid ones and ones that break the declared rules on purpose, and checks every a
 a status the operation declares, a body of the declared shape, never a server error.
 
 Two operations are left out: ingesting a course rewrites its stored corpus, and registering a learner would leave
-a new learner behind with every request. Asking a question and writing to the tutor or the examiner are included at
-no cost: every request carries a mark that makes the LLM proxy answer its model calls with an empty reply, so none is
-paid.
+a new learner behind with every request. The operations that call a model are included at no cost: every request
+carries a mark that makes the LLM proxy let the message through its classifier and answer the calls for a reply with
+an empty one, so none is paid.
 """
 
 import uuid
@@ -28,7 +28,7 @@ from evalharness.settings import HarnessSettings, StackSettings
 type ApiCase = schemathesis.Case[schemathesis.APIOperation[Any, Any, Any, Any]]
 
 # The operations that call a model, and the course of the stack their valid requests are sent to.
-_MODEL_OPERATIONS = {"/v1/ask", "/v1/chat", "/v1/examiner"}
+_MODEL_OPERATIONS = {"/v1/ask", "/v1/chat", "/v1/examiner", "/v1/messages"}
 _COURSE = "lumen_moths"
 # Never sent by this test: ingesting rewrites a stored corpus, and registering leaves a learner behind with every
 # request.

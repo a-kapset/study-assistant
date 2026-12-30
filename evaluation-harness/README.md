@@ -631,8 +631,8 @@ generated requests, valid and deliberately invalid, each answer checked against 
 body shapes, and never a server error. It leaves out the ingestion endpoint (rewrites a stored corpus) and
 `POST /v1/admin/learners` (leaves a learner behind), and fails at once if one of them is generated anyway. Every
 request carries the mark `.fault-empty_output` (see the LLM proxy below), so the model calls of `POST /v1/ask`,
-`POST /v1/chat` and `POST /v1/examiner` cost nothing and must end as the declared 502 `llm_failed`; valid requests
-to these three go to `lumen_moths`, which the stack must serve. It takes about 45 seconds.
+`POST /v1/chat`, `POST /v1/examiner` and `POST /v1/messages` cost nothing and must end as the declared 502
+`llm_failed`; valid requests to these four go to `lumen_moths`, which the stack must serve. It takes about 45 seconds.
 
 `tests/api/test_chat.py` sends the tutor two messages of the `lumen_moths` course whose model calls are recorded. The
 reply to the first must cite passages, and a search in the trace of the same request must have returned each of
@@ -810,9 +810,10 @@ chooses the mode:
 - `record` answers from a recording when there is one; a new call goes to the provider, and its reply is kept.
 
 The proxy serves one route per provider API, each with that provider's own path, so a client only changes its
-base address: `/v1/responses` (OpenAI Responses, the app's model; key `APP_OPENAI__API_KEY`) and `/v1/messages`
+base address: `/v1/responses` (OpenAI Responses, the app's models; key `APP_OPENAI__API_KEY`), `/v1/decisions` (OpenAI
+Decisions, the app's classifier; same key) and `/v1/messages`
 (Anthropic Messages, the judge model; key `EVAL_ANTHROPIC_API_KEY`). Modes, recordings, the ledger and the failures
-on request work the same way on both; a recording's name starts with the name of its API. Prices per model are in
+on request work the same way on all; a recording's name starts with the name of its API. Prices per model are in
 `src/evalharness/proxy/prices.json`; a model without a line there has no cost in the ledger.
 
 To record again, delete the recording: its file name is the `key` in the ledger. Replies quote the course, so a
@@ -824,10 +825,11 @@ it is a replay miss. The mutant runs use it so that two runs of the same questio
 
 ### Provider failures on request
 
-A request id that ends in `.fault-<kind>` makes the proxy answer every model call of that request with a provider
+A request id that ends in `.fault-<kind>` makes the proxy answer the model calls of that request with a provider
 failure, in any mode and without calling the provider; the app passes the id on unchanged. Kinds: `rate_limited`
 (429), `spend_limit` (429 with the code of a spending limit), `server_error` (500), `empty_output` (200, no text),
-`truncated_body` (200, the body cut off in the middle). The ledger line has the source `fault`. The api tests use
+`truncated_body` (200, the body cut off in the middle). The failure hits the calls for a reply, and the classifier the
+app asks first lets the message through; `.fault-decision-<kind>` makes the classifier fail instead. The ledger line has the source `fault`. The api tests use
 it to check that each failure gets the right failure label (`failures.py`, see `METRICS.md`):
 
 ```powershell
