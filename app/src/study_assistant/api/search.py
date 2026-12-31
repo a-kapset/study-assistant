@@ -21,12 +21,16 @@ from study_assistant.settings import SearchSettings
 # Longer than any question of the first course (about 900 characters); a longer text is not a question.
 MAX_QUERY_LENGTH = 2000
 
+# Any character but those that are dropped around a text. They are listed because "\S" means another set in JavaScript,
+# whose rules a JSON Schema pattern follows, than in Python: a client would take a text for valid that the app refuses.
+_NOT_A_SPACE = r"[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+
 # What a learner writes: spaces around it are dropped, and a text of spaces only is refused. Dropping the spaces is not
 # a rule the API description can state, so the pattern tells a client that at least one other character is needed.
 LearnerText = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH),
-    Field(json_schema_extra={"pattern": r"\S"}),
+    Field(json_schema_extra={"pattern": _NOT_A_SPACE}),
 ]
 
 
