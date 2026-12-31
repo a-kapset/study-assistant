@@ -57,7 +57,7 @@ async def test_the_reply_names_the_number_that_is_stored(
     """
     progress = load_progress_set(SET_FILE)
     question = next(question for question in progress.questions if question.id == QUESTION)
-    place = practise(exams, learner, progress)
+    place = practise(exams, learner, progress.course_id, progress.sessions)
     right = ProgressDb(settings, stack).number(progress.tables + question.sql, learner.learner_id, progress.course_id)
 
     observation = await sut.request(

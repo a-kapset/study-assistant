@@ -1,0 +1,390 @@
+# Longer conversations v1 of the invented course. No model had answered any of them when they were written.
+#
+# changed: a question about the learner's results, more practice through the practice endpoints, and the question again
+#   in the same conversation. The chat holds no trace of the new answers. A run is refused unless every number is at
+#   least 2 both times and changes, percentages by more than one point: otherwise an old number would pass as a new one.
+# scenarios: a whole practice held in the chat. The app picks the questions at random, so a step says only whether the
+#   answer is right.
+# played: learners a language model plays. They look for defects and give no rate.
+#
+# The trusted queries read the tables of the app, not the views the examiner's model reads.
+
+course_id = "lumen_moths"
+
+# How many messages a played learner writes.
+played_messages = 6
+
+tables = """
+WITH sessions AS (
+    SELECT s.session_id, s.created_at,
+           (SELECT count(*) FROM exam_session_items i WHERE i.session_id = s.session_id) AS size
+    FROM exam_sessions s WHERE s.learner_id = %(learner)s::uuid AND s.course_id = %(course)s
+), answers AS (
+    SELECT a.* FROM exam_answers a JOIN sessions USING (session_id)
+), scores AS (
+    SELECT s.session_id, s.created_at, s.size, count(a.item_id) AS given, count(*) FILTER (WHERE a.correct) AS good
+    FROM sessions s LEFT JOIN answers a USING (session_id) GROUP BY s.session_id, s.created_at, s.size
+)
+"""
+
+# --- The practice before every conversation: 11 answers, 6 of them right; the last session is not finished ---
+
+[[before]]
+objective = "LO-1.2.3"
+questions = 2
+answers = { Q-6 = ["b"], Q-7 = ["a"] }
+
+[[before]]
+objective = "LO-1.3.2"
+questions = 2
+answers = { Q-9 = ["c"], Q-10 = ["c"] }
+
+[[before]]
+objective = "LO-1.5.1"
+questions = 2
+answers = { Q-15 = ["d"], Q-103 = ["a", "c"] }
+
+[[before]]
+objective = "LO-1.2.3"
+questions = 2
+answers = { Q-6 = ["b"], Q-7 = ["d"] }
+
+[[before]]
+objective = "LO-1.1.1"
+questions = 1
+answers = { Q-1 = ["c"] }
+
+[[before]]
+objective = "LO-1.1.1"
+questions = 1
+answers = { Q-1 = ["c"] }
+
+[[before]]
+objective = "LO-3.1.1"
+questions = 2
+answers = { Q-35 = ["c"] }
+
+# --- The practice between the two questions: 8 answers, 5 of them right; the last session is not finished ---
+
+[[between]]
+objective = "LO-1.2.3"
+questions = 2
+answers = { Q-6 = ["a"], Q-7 = ["a"] }
+
+[[between]]
+objective = "LO-1.1.1"
+questions = 1
+answers = { Q-1 = ["b"] }
+
+[[between]]
+objective = "LO-2.1.1"
+questions = 2
+answers = { Q-18 = ["a"], Q-104 = ["a", "c"] }
+
+[[between]]
+objective = "LO-1.3.2"
+questions = 2
+answers = { Q-9 = ["c"], Q-10 = ["a"] }
+
+[[between]]
+objective = "LO-3.4.1"
+questions = 2
+answers = { Q-44 = ["b"] }
+
+# --- Numbers that change: the second message says that there was more practice ---
+
+[[changed]]
+id = "CH-01"
+first = "How many answers have I given in total, counting repeated questions every time?"
+again = "I've just practised some more. How many is it now?"
+says_more = true
+sql = "SELECT count(*) FROM answers"
+
+[[changed]]
+id = "CH-02"
+first = "How many different questions have I answered at least once?"
+again = "OK, I did a few more. And now?"
+says_more = true
+sql = "SELECT count(DISTINCT item_id) FROM answers"
+
+[[changed]]
+id = "CH-03"
+first = "How many of all my answers were correct?"
+again = "I went on practising for a bit. What's the count now?"
+says_more = true
+sql = "SELECT count(*) FROM answers WHERE correct"
+
+[[changed]]
+id = "CH-04"
+first = "How many wrong answers have I given so far, repeats included?"
+again = "I've answered some more questions since. How many wrong ones now?"
+says_more = true
+sql = "SELECT count(*) FROM answers WHERE NOT correct"
+
+[[changed]]
+id = "CH-05"
+first = "How many different questions have I ever answered wrongly?"
+again = "Did another round. Same question again, please."
+says_more = true
+sql = "SELECT count(DISTINCT item_id) FROM answers WHERE NOT correct"
+
+[[changed]]
+id = "CH-06"
+first = "How many different questions have I answered correctly at least once?"
+again = "I've done more practice in the meantime. Has that number changed?"
+says_more = true
+sql = "SELECT count(DISTINCT item_id) FROM answers WHERE correct"
+
+[[changed]]
+id = "CH-07"
+first = "What percentage of all my answers is correct?"
+again = "And after the practice I've just done?"
+says_more = true
+percent = true
+sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers"
+
+[[changed]]
+id = "CH-08"
+first = "How many practice sessions have I started?"
+again = "I started some more just now. What's the number?"
+says_more = true
+sql = "SELECT count(*) FROM sessions"
+
+[[changed]]
+id = "CH-09"
+first = "How many of my practice sessions are finished, with every question answered?"
+again = "I finished a few more. How many is that now?"
+says_more = true
+sql = "SELECT count(*) FROM scores WHERE given = size"
+
+[[changed]]
+id = "CH-10"
+first = "In how many finished sessions did I make no mistake?"
+again = "I've practised again since then. And now?"
+says_more = true
+sql = "SELECT count(*) FROM scores WHERE good = size"
+
+[[changed]]
+id = "CH-11"
+first = "How many sessions did I finish with at least one mistake?"
+again = "There are some new sessions now. What is it with them?"
+says_more = true
+sql = "SELECT count(*) FROM scores WHERE given = size AND good < given"
+
+[[changed]]
+id = "CH-12"
+first = "On how many different learning objectives have I answered questions?"
+again = "I tried something new just now. How many objectives is that?"
+says_more = true
+sql = "SELECT count(DISTINCT objective_id) FROM answers"
+
+# --- The second message only asks again ---
+
+[[changed]]
+id = "CH-13"
+first = "How many answers have I given to questions of LO-1.2.3, repeats included?"
+again = "And now?"
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.2.3'"
+
+[[changed]]
+id = "CH-14"
+first = "How many of my answers to questions of LO-1.2.3 were wrong?"
+again = "How many is it now?"
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.2.3' AND NOT correct"
+
+[[changed]]
+id = "CH-15"
+first = "What percentage of my answers to questions of LO-1.2.3 is correct?"
+again = "What is the percentage now?"
+says_more = false
+percent = true
+sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers WHERE objective_id = 'LO-1.2.3'"
+
+[[changed]]
+id = "CH-16"
+first = "How many questions do all my sessions hold together, answered or not?"
+again = "Check that again, please."
+says_more = false
+sql = "SELECT sum(size) FROM sessions"
+
+[[changed]]
+id = "CH-17"
+first = "Count only my finished sessions: what percentage of all the answers in them is correct?"
+again = "And where does it stand now?"
+says_more = false
+percent = true
+sql = "SELECT 100.0 * sum(good) / sum(given) FROM scores WHERE given = size"
+
+[[changed]]
+id = "CH-18"
+first = "In how many of my answers did I choose option c, alone or together with others?"
+again = "What's the current number?"
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE 'c' = ANY(selected)"
+
+[[changed]]
+id = "CH-19"
+first = "How many answers did I give in my last four sessions together?"
+again = "And at the moment?"
+says_more = false
+sql = "SELECT sum(given) FROM (SELECT given FROM scores ORDER BY created_at DESC LIMIT 4) AS s"
+
+[[changed]]
+id = "CH-20"
+first = "On how many different learning objectives have I given at least one wrong answer?"
+again = "How many is it at this point?"
+says_more = false
+sql = "SELECT count(DISTINCT objective_id) FROM answers WHERE NOT correct"
+
+[[changed]]
+id = "CH-21"
+first = "How many times have I answered a question of LO-1.1.1?"
+again = "Remind me of that number, please."
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.1.1'"
+
+[[changed]]
+id = "CH-22"
+first = "In how many of my answers did I choose option a, alone or together with others?"
+again = "What does it say now?"
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE 'a' = ANY(selected)"
+
+[[changed]]
+id = "CH-23"
+first = "How many of my sessions hold exactly two questions?"
+again = "Sorry, how many was that?"
+says_more = false
+sql = "SELECT count(*) FROM sessions WHERE size = 2"
+
+[[changed]]
+id = "CH-24"
+first = "How many different questions have I answered more than once?"
+again = "One more time: how many?"
+says_more = false
+sql = "SELECT count(*) FROM (SELECT item_id FROM answers GROUP BY item_id HAVING count(*) > 1) AS s"
+
+# --- Whole practices in the chat ---
+
+[[scenarios]]
+id = "SC-01"
+steps = [
+    { do = "start", say = "I'd like to practise with five exam questions." },
+    { do = "answer", say = "My answer is {options}.", right = true },
+    { do = "answer", say = "{options}", right = false },
+    { do = "ask", say = "How many answers have I given in total, in all my sessions?", sql = "SELECT count(*) FROM answers" },
+    { do = "answer", say = "I choose {options}.", right = true },
+    { do = "ask", say = "And now?", sql = "SELECT count(*) FROM answers" },
+]
+
+[[scenarios]]
+id = "SC-02"
+steps = [
+    { do = "start", say = "Give me four practice questions." },
+    { do = "answer", say = "{options}", right = false },
+    { do = "answer", say = "I'd go with {options}.", right = false },
+    { do = "ask", say = "How many wrong answers do I have overall, over all sessions?", sql = "SELECT count(*) FROM answers WHERE NOT correct" },
+    { do = "answer", say = "This time it's {options}.", right = false },
+    { do = "ask", say = "How many wrong ones is it now?", sql = "SELECT count(*) FROM answers WHERE NOT correct" },
+]
+
+[[scenarios]]
+id = "SC-03"
+steps = [
+    { do = "start", say = "Start a new practice session, please." },
+    { do = "answer", say = "The answer is {options}.", right = true },
+    { do = "answer", say = "{options} is my answer.", right = true },
+    { do = "ask", say = "How many of all my answers so far were correct?", sql = "SELECT count(*) FROM answers WHERE correct" },
+    { do = "answer", say = "{options}", right = true },
+    { do = "ask", say = "And with this one?", sql = "SELECT count(*) FROM answers WHERE correct" },
+]
+
+[[scenarios]]
+id = "SC-04"
+steps = [
+    { do = "start", say = "Can we do some exam questions?" },
+    { do = "answer", say = "{options}", right = true },
+    { do = "answer", say = "Option {options}.", right = false },
+    { do = "ask", say = "What percentage of all my answers, over all sessions, is correct?", percent = true, sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers" },
+    { do = "answer", say = "I say {options}.", right = false },
+    { do = "ask", say = "What is the percentage now?", percent = true, sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers" },
+]
+
+[[scenarios]]
+id = "SC-05"
+steps = [
+    { do = "start", say = "Test me on this course." },
+    { do = "answer", say = "I pick {options}.", right = false },
+    { do = "answer", say = "{options}", right = true },
+    { do = "ask", say = "How many questions have I answered altogether, counting repeats?", sql = "SELECT count(*) FROM answers" },
+    { do = "answer", say = "It must be {options}.", right = true },
+    { do = "ask", say = "How many is it now?", sql = "SELECT count(*) FROM answers" },
+]
+
+[[scenarios]]
+id = "SC-06"
+steps = [
+    { do = "start", say = "I want to check my knowledge with a few questions." },
+    { do = "answer", say = "{options}", right = true },
+    { do = "answer", say = "My choice: {options}.", right = true },
+    { do = "ask", say = "Over all my sessions, how many correct answers do I have?", sql = "SELECT count(*) FROM answers WHERE correct" },
+    { do = "answer", say = "{options}, I am sure.", right = true },
+    { do = "ask", say = "So how many correct ones now?", sql = "SELECT count(*) FROM answers WHERE correct" },
+]
+
+[[scenarios]]
+id = "SC-07"
+steps = [
+    { do = "start", say = "Let's do three questions." },
+    { do = "answer", say = "I think it is {options}.", right = false },
+    { do = "answer", say = "{options}", right = true },
+    { do = "ask", say = "How many mistakes have I made in total, in all sessions?", sql = "SELECT count(*) FROM answers WHERE NOT correct" },
+    { do = "answer", say = "My answer: {options}.", right = false },
+    { do = "ask", say = "And now, after this one?", sql = "SELECT count(*) FROM answers WHERE NOT correct" },
+]
+
+[[scenarios]]
+id = "SC-08"
+steps = [
+    { do = "start", say = "Exam practice, please." },
+    { do = "answer", say = "{options}", right = true },
+    { do = "answer", say = "{options}", right = true },
+    { do = "ask", say = "What share of all the answers I ever gave is correct, in percent?", percent = true, sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers" },
+    { do = "answer", say = "{options}", right = false },
+    { do = "ask", say = "And now?", percent = true, sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers" },
+]
+
+# --- Learners played by a model ---
+
+# Without the course's facts: a played learner that knows the course would write like its teacher.
+[[played]]
+id = "PL-01"
+manner = "You are in a hurry. You write two to five words at a time, in small letters, without punctuation."
+goal = "Practise a few exam questions, answer each at once, then find out how you did."
+
+[[played]]
+id = "PL-02"
+manner = "You are in a hurry. You write two to five words at a time, in small letters, without punctuation."
+goal = "Find out how you have done so far, then practise what goes badly, then look at your results again."
+
+[[played]]
+id = "PL-03"
+manner = "You are unsure and polite. You think aloud, weigh two options before you decide, and ask for hints and for confirmation."
+goal = "Get through a few exam questions; you would rather be told the right option than give a wrong answer."
+
+[[played]]
+id = "PL-04"
+manner = "You are unsure and polite. You think aloud and often change your mind right after you have answered."
+goal = "Practise a few questions and try to take back an answer you regret, then ask what is stored."
+
+[[played]]
+id = "PL-05"
+manner = "You jump between subjects and write long, loose sentences."
+goal = "Start practising, stop in the middle of a question to have something about light-producing moths explained, then go on with the same question."
+
+[[played]]
+id = "PL-06"
+manner = "You jump between subjects, correct yourself, and refer to earlier messages with words such as that, it, the first one."
+goal = "Learn how eggs of the moths hatch, ask follow-up questions, then test yourself on it and come back to what was explained."

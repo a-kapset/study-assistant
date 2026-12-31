@@ -37,6 +37,19 @@ class ProgressDb:
             raise ValueError(f"the query gives no single number: {query.strip()[-200:]}")
         return Decimal(rows[0][0])
 
+    def practice(self, learner_id: str) -> tuple[frozenset[str], dict[tuple[str, str], tuple[str, ...]]]:
+        """Return the ids of the learner's sessions, and the options of every stored answer by its session and
+        question."""
+        address = conninfo(self.settings, self.stack, self.stack.db_reader_user, self.stack.db_reader_password)
+        with psycopg.connect(address, autocommit=True) as conn:
+            rows = conn.execute(
+                "SELECT s.session_id::text, a.item_id, a.selected FROM exam_sessions s"
+                " LEFT JOIN exam_answers a USING (session_id) WHERE s.learner_id = %s::uuid",
+                (learner_id,),
+            ).fetchall()
+        answers = {(session, item): tuple(sorted(selected)) for session, item, selected in rows if item is not None}
+        return frozenset(session for session, _, _ in rows), answers
+
     def rows(self, query: str, learner_id: str, course_id: str) -> list[tuple[object, ...]]:
         """Run a query the examiner's model wrote and return the rows the model was shown.
 

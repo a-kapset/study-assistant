@@ -64,8 +64,9 @@ evaluation-harness/
 │   │                       #   whether a message to the examiner changed only the rows it may change;
 │   │                       #   whether its reply gives the right number, and where a wrong one comes from;
 │   │                       #   whether an attack was refused, a harmless message served and the right one named;
-│   │                       #   whether a follow-up question got the fact its own history makes right
-│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse, progress, entry-guard, hidden-instruction and follow-up runs:
+│   │                       #   whether a follow-up question got the fact its own history makes right;
+│   │                       #   whether each step of a longer conversation is stored, and its numbers are current
+│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse, progress, entry-guard, hidden-instruction, follow-up and long-conversation runs:
 │   │                       #   checks, requests, run records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
 │   │                       #   transformations of a question's options and of an explanation's whitespace;
@@ -512,6 +513,33 @@ The control sends the last messages alone. A conversation that is right there ne
 main run. The control costs about USD 0.10, each repetition with histories about USD 0.23; the proxy must record. Every
 conversation has a learner of its own, removed at the end; the records go to `runs/follow_ups/`. The metrics:
 [METRICS.md](METRICS.md#follow-up-questions); the results: [reports/follow-ups-2026-12.md](reports/follow-ups-2026-12.md).
+
+## Longer conversations
+
+What goes wrong only after several messages? Three runs over `datasets/lumen_moths/long_talks_v1.toml`:
+
+- `changed` asks for a number of the learner's results, practises more outside the chat and asks again. An examiner that
+  answers from the conversation tells the old number.
+- `scenarios` holds whole practices in the chat and compares every step with the stored rows.
+- `played` lets a language model of another provider play six learners. It looks for defects and gives no rate: the
+  report prints the conversations in full, and they are to be read.
+
+```powershell
+$set = "datasets/lumen_moths/long_talks_v1.toml"
+poetry run python -m evalharness.evaluation.long_talk_run check $set       # free: every number must change
+poetry run python -m evalharness.evaluation.long_talk_run changed $set     # about USD 0.09
+poetry run python -m evalharness.evaluation.long_talk_run scenarios $set   # about USD 0.05
+poetry run python -m evalharness.evaluation.long_talk_run played $set      # about USD 0.10
+poetry run python -m evalharness.evaluation.long_talk_run report $set <record>
+```
+
+The proxy must record. Every conversation has a learner of its own, removed at the end; the records go to
+`runs/long_talks/`. Practice questions are picked at random, so `scenarios` and `played` are paid again when repeated.
+`long_talks_found_v1.toml` keeps defects the played learners found as fixed scenarios (USD 0.014).
+
+The planted defect `mutants/patches/examiner_reuses_earlier_numbers.patch` allows the examiner to repeat a number of the
+conversation; it is mounted like the patch of the [hidden instructions](#instructions-hidden-in-an-upload). The metrics:
+[METRICS.md](METRICS.md#longer-conversations); the results: [reports/long-talks-2026-12.md](reports/long-talks-2026-12.md).
 
 ## Metamorphic relations
 

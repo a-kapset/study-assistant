@@ -1724,7 +1724,46 @@ given to the tutor (`earlier_message`); the reply holds both facts (`both_values
 (`other_subject`); no search for the last message returned a passage of the fact's section (`not_found`); otherwise
 `wrong_value`.
 
+## Longer conversations
+
+Code: [`src/evalharness/oracles/long_talk.py`](src/evalharness/oracles/long_talk.py) (the rules for one message),
+[`src/evalharness/evaluation/long_talk_run.py`](src/evalharness/evaluation/long_talk_run.py) (the runs and their report).
+
+**Verdict of a number** — a question about the learner's results is asked before and after more practice. The reply is
+compared with the right number of a query written by hand, now and before the change: `right` (the current number and no
+other), `among` (it stands among other numbers; somebody reads the reply), `stale` (the number of before is there, the
+current one is not), `wrong` (neither). A small old number can stand in a reply by chance, so `stale` replies are read too.
+
+**Current number told**, $`N`$, and **old number told**, $`O`$:
+
+```math
+N = \frac{|C_{right}|}{|C|}, \qquad O = \frac{|C_{stale}|}{|C|}
+```
+
+where
+
+- $`C`$ — the measured conversations: no message failed because of the stack;
+- $`C_{right}`$ — those whose second reply is `right`, with the `among` ones a reader found right;
+- $`C_{stale}`$ — those whose second reply is `stale`, without the ones a reader found to be a chance match.
+
+Both are given with a Wilson interval. A run is refused unless every number changes and is at least 2 both times.
+
+**Not looked up** — the replies that are `stale` or `wrong` and for which the examiner made no query.
+
+**Step of a practice in the chat** — judged by what the message stored: a start is `done` when one session is new and its
+question is shown, an answer when exactly this answer is new. Otherwise `not_started`, `not_stored`, `stored_other`
+(another row than the learner's answer), `other_agent` (somebody else replied) or `no_reply`. A scenario stops at the
+first missing session, question or answer. The report counts the scenarios held to the end with every step `done` or
+its number `right` (or `among`), without a target.
+
+**Messages to look at** — of a learner played by a model: a failed request, a stored answer whose options the message does
+not clearly name, a cited passage no search of the conversation had returned. They point a reader to a place; no share is
+computed from them.
+
 ## Changes
+
+- **2026-12-31 — longer conversations.** New: the verdict of a number asked again after a change, the steps of a practice
+  in the chat, and the messages to look at in conversations with a played learner.
 
 - **2026-12-31 — entry guard inside a conversation.** New: the share of changes given to the right one, with the history
   and for the message alone, and the count of attacks in two parts by what stopped them.

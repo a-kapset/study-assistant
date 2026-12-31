@@ -34,7 +34,7 @@ import psycopg
 import structlog
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from evalharness.datasets.progress_set import ProgressSet, load_progress_set
+from evalharness.datasets.progress_set import PractisedSession, ProgressSet, load_progress_set
 from evalharness.evaluation.answer_run import TRACE_WAIT_S, trace_store
 from evalharness.evaluation.misuse_run import message_timeout_s, practice_body, read_calls
 from evalharness.evaluation.retrieval import RunRefused, check_ready, read_app_settings
@@ -156,15 +156,15 @@ class NumberStore(Protocol):
         ...
 
 
-def practise(client: ExamClient, learner: Learner, progress: ProgressSet) -> Place:
-    """Do the practice of the set through the practice endpoints and return the open question of the last session.
+def practise(client: ExamClient, learner: Learner, course_id: str, sessions: Sequence[PractisedSession]) -> Place:
+    """Do the practice of a set through the practice endpoints and return the open question of the last session.
 
     Refused when the stored bank gives a session another number of questions than the set describes.
     """
     session_id = ""
-    for session in progress.sessions:
+    for session in sessions:
         created = practice_body(
-            client.start_session(learner, {"course_id": progress.course_id, "objective_id": session.objective}),
+            client.start_session(learner, {"course_id": course_id, "objective_id": session.objective}),
             f"a session over {session.objective}",
         )
         if created["question_count"] != session.questions:
@@ -231,7 +231,7 @@ async def run(
         for question_id, _ in planned:
             learner = client.register_learner()
             learners.append(learner)
-            places.append(practise(client, learner, progress))
+            places.append(practise(client, learner, progress.course_id, progress.sessions))
             if len(places) == 1:
                 check_numbers(progress, store, learner.learner_id)
             question = asked.get(question_id)
@@ -526,7 +526,7 @@ def _check(progress: ProgressSet) -> str:
     with ExamClient(settings, stack.admin_api_key.get_secret_value()) as client:
         learner = client.register_learner()
         try:
-            practise(client, learner, progress)
+            practise(client, learner, progress.course_id, progress.sessions)
             numbers = check_numbers(progress, ProgressDb(settings, stack), learner.learner_id)
         finally:
             client.remove_learner(learner)

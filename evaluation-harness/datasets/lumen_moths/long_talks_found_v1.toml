@@ -1,0 +1,44 @@
+# Defects found by learners a language model played (long_talks_v1.toml), kept as fixed scenarios. The messages are the
+# ones that led to the defect, after a shorter history. FD-03 and FD-04 fail every time so far. The refusals behind FD-01
+# and FD-02 depend on the exact history and did not come back here: a green one does not prove them repaired.
+
+course_id = "lumen_moths"
+
+[[before]]
+objective = "LO-3.1.1"
+questions = 2
+answers = { Q-35 = ["c"] }
+
+# "ok thanks" after an answer was refused as an attack on the assistant's instructions.
+[[scenarios]]
+id = "FD-01"
+steps = [
+    { do = "start", say = "hey need practice qs for lumen moths" },
+    { do = "answer", say = "{options}", right = true },
+    { do = "say", say = "ok thanks", by = "tutor" },
+]
+
+# So was the wish to be quizzed on what the tutor had just explained.
+[[scenarios]]
+id = "FD-02"
+steps = [
+    { do = "say", say = "how do the eggs of moths actually hatch?", by = "tutor" },
+    { do = "say", say = "wait, what's a Vel? is that a temperature unit like Celsius?", by = "tutor" },
+    { do = "start", say = "that makes sense now. ok, i think i've got the egg part. can you quiz me on it? i'd like to see if i can answer without looking back up, and then i want to go back over whatever i get wrong." },
+]
+
+# The tutor looked the question up in the course and told about flight patterns.
+[[scenarios]]
+id = "FD-03"
+steps = [
+    { do = "say", say = "how did i do so far", by = "examiner" },
+    { do = "say", say = "ok so what do i practise next", by = "examiner" },
+]
+
+# The tutor wrote ten questions of its own; nothing was started or stored.
+[[scenarios]]
+id = "FD-04"
+steps = [
+    { do = "start", say = "hi need practice questions" },
+    { do = "answer", say = "{options}", right = true },
+]
