@@ -33,6 +33,8 @@ from .test_examiner import BANK, ONE_ROW, FakeProgressQueries
 from .test_tutor import SearchStoreByQuery, _number_of, _passages
 
 if TYPE_CHECKING:
+    from opentelemetry.sdk.trace import TracerProvider
+
     from .conftest import FakeDatabase, FakeEmbedder, FakeExamStore, FakeLearnerStore
 
 # The repository's own course folder: app/tests/unit/<this file> -> repository root.
@@ -87,7 +89,9 @@ class Stack:
         self.provider = ScriptedProvider(_says("Hello."))
         self.start()
 
-    def start(self, *, max_turns: int = 20, max_model_calls: int = 5, k: int = 5) -> None:
+    def start(
+        self, *, max_turns: int = 20, max_model_calls: int = 5, k: int = 5, tracing: TracerProvider | None = None
+    ) -> None:
         """Start the app, or start it again with other settings; stored conversations stay, as in a deployment."""
         network = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: self.provider.handle(request)))
         found = {"dice": _passages(("d1", DICE_TEXT), ("d2", RED_TEXT)), "way": _passages(("w1", WAY_TEXT))}
@@ -110,6 +114,7 @@ class Stack:
             progress_queries=FakeProgressQueries(ONE_ROW),
             conversation_store=self.conversations,
             checkpointer=self.histories,
+            tracer_provider=tracing,
             **self._parts,
         )
         self.client = TestClient(app)

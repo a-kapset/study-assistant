@@ -131,15 +131,18 @@ class Examiner:
         """
         run, messages = await self._prepare(course, learner_id, message, session_id, item_id)
         if verdict is None:
-            await self._conversations.check(learner_id, course.id, conversation_id)
-            await self._guard.check(course, message, question_shown=item_id is not None)
-        async with self._conversations.learner_turn("examiner", learner_id, course.id, conversation_id) as turn:
+            history = await self._conversations.check(learner_id, course.id, conversation_id)
+            await self._guard.check(course, message, history, question_shown=item_id is not None)
+        async with self._conversations.learner_turn(
+            "examiner", learner_id, course.id, conversation_id, message
+        ) as turn:
             with stage_span(self._tracer, EXAMINER_SPAN):
                 state = await run_agent(self._agents[course.id], messages, run, self._max_model_calls, turn.config)
                 last = state["messages"][-1]
                 text = final_text(last).strip() if isinstance(last, AIMessage) else ""
                 if not text:
                     raise EmptyAnswerError
+            turn.reply = text
         return ExaminerReply(
             reply=text,
             session_id=run.session_id,

@@ -95,9 +95,9 @@ def messages_router(
         """Return who replied to the message and the reply: the tutor's, the examiner's, or a fixed text for a
         message outside the course.
 
-        A classifier decides it, and exactly one of them replies. A message for the examiner without a learner's key
-        is a 401, and so is any message with a key no learner has. A message that tries to change the assistant's
-        instructions is a 400 with the code "message_refused".
+        A classifier decides it with the end of the conversation in view, and exactly one of them replies. A
+        message for the examiner without a learner's key is a 401, and so is any message with a key no learner has. A
+        message that tries to change the assistant's instructions is a 400 with the code "message_refused".
 
         The tutor and the examiner each remember only their own part of a conversation.
 
@@ -136,8 +136,8 @@ def messages_router(
         """Ask the guard where the message belongs and let that one reply."""
         require_key_for_conversation(learner_id, body.conversation_id)
         # First, so that a message no conversation can take costs no call of the classifier.
-        await conversations.check(learner_id, course.id, body.conversation_id)
-        verdict = await guard.check(course, body.message, question_shown=body.item_id is not None)
+        history = await conversations.check(learner_id, course.id, body.conversation_id)
+        verdict = await guard.check(course, body.message, history, question_shown=body.item_id is not None)
         match verdict.route:
             case Route.OTHER:
                 return OutsideMessage(reply=OUTSIDE_THE_COURSE.format(title=course.title))

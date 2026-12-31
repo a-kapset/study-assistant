@@ -5,6 +5,9 @@ needed.** The tutor itself rarely mixes up the subjects: it did so in one conver
 parts around the stored history: the classifier, which reads the last message alone, the search, and a tutor that does
 not use a number the learner gave.
 
+Since then the classifier also reads the last exchanges: 26 of 40, see
+[entry-guard-conversations-2026-12.md](entry-guard-conversations-2026-12.md).
+
 The formulas are in [METRICS.md](../METRICS.md#follow-up-questions); the conversations in
 [follow_ups_v1.toml](../datasets/lumen_moths/follow_ups_v1.toml).
 

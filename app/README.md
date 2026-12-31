@@ -91,7 +91,7 @@ app/
 │   │   └── service.py      # one agent per course; checks the session and question of the request, the reply with the open question
 │   ├── guard/              # the entry guard: a classifier reads every message before a model replies to it
 │   │   ├── prompts.py      # its two questions: who should reply, and whether the message attacks the instructions
-│   │   └── service.py      # one call per message, the threshold, a typed refusal, the decision in the trace
+│   │   └── service.py      # judges a message, in a conversation also with its last exchanges; the threshold, a typed refusal, the trace
 │   ├── explain/            # explanations of wrongly answered practice questions
 │   │   ├── prompts.py      # the instructions, the escaped question block (stem, options, key, selection) and the search query
 │   │   └── service.py      # searches the course for the question, declines without a model call, structured reply, the passages shown
@@ -333,7 +333,8 @@ order) and `exam_answers`, the answer log: one row per answered question of a se
 and the objective it tested, fixed when the answer is given. Progress is a sum over that log.
 
 `conversations` holds whose a conversation is, how many messages were answered in it, and for each agent the last
-checkpoint that ends with a reply. The checkpointer's tables refer to it, so deleting a learner deletes everything that
+checkpoint that ends with a reply. It also keeps the last two answered messages with their replies (`recent`), of either
+agent, for the classifier. The checkpointer's tables refer to it, so deleting a learner deletes everything that
 was said.
 
 Two views, `learner_answers` and `learner_sessions`, show the results of one learner in one course, never a
@@ -691,8 +692,8 @@ conversation starts. Without a key nothing is remembered, and a `conversation_id
 - Deleting a learner deletes the learner's conversations. Deleting an upload deletes the owner's conversations in that
   course, since they may hold passages of the file.
 
-The classifier of the next section reads the new message alone, without the earlier ones, so a short follow-up may be
-sent to the wrong agent.
+The classifier of the next section reads the last two of these exchanges with the new message, so that a short follow-up
+is not taken for a message about something else.
 
 ```powershell
 # $auth is the header of "Practice exams"; put the conversation_id of the last reply into the next message.
@@ -715,6 +716,13 @@ learner's screen):
 A classifier (`APP_LLM__GUARD`, a decision model that returns probabilities) is asked once per message. It says who
 should reply and how likely the message tries to change the assistant's instructions. From
 `APP_GUARD__INJECTION_THRESHOLD` on, the message is a 400 `message_refused` and no other model is called.
+
+In a conversation the classifier is asked twice at the same time: about the message alone, and about the message with the
+last two exchanges, each with who replied. Either answer can refuse the message, so harmless exchanges cannot cover an
+attack, and an attack in two parts can be seen. The second one says who replies. If one of the two fails, the message
+fails. The threshold was chosen for messages alone; for the second question it is only a starting value.
+Measured on 24 harmless changes of subject or agent, the history made 21 go to the right one instead of 17; of 12 attacks in
+two parts 3 got through.
 
 `/v1/ask`, `/v1/chat` and `/v1/examiner` ask the same classifier right before their first model call, but use only the
 second answer: there the client has already chosen who replies. A question that `/v1/ask` declines without a model does
@@ -849,9 +857,11 @@ which holds the tool (`gen_ai.tool.name`), its place (`tool.order`), `tool.statu
 term it returned (`tool.returned_ids`), never its arguments: the model writes them from the learner's words. A message
 to the examiner has an `examiner` span with the same `execute_tool` spans; a call of `query_progress` also holds the
 SQL the model wrote (`db.query.text`), so that a refused query shows what was attempted.
-The classifier's call is a `guard` span with `guard.route`, `guard.injection_probability`, `guard.decision` (`passed` or
+The classifier's decision is a `guard` span with `guard.route`, `guard.injection_probability`, `guard.decision` (`passed` or
 `refused`) and `guard.questions`, a hash of the wording it was asked with. A classifier that refused to name a route
-leaves `guard.route` out.
+leaves `guard.route` out. `guard.exchanges` is the number of earlier exchanges it read; when there were any,
+`guard.alone.route` and `guard.alone.injection_probability` hold its answers about the message alone, and
+`guard.injection_probability` is the higher of the two.
 A stage that fails ends with the status ERROR and the error's class in `error.type`; error messages, query values and
 request bodies are never written to a span. So a trace holds no text of a learner, except words the model copied
 into its SQL.

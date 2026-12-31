@@ -22,6 +22,7 @@ from study_assistant.conversations.service import (
     ConversationNotFoundError,
     Conversations,
     ConversationState,
+    Exchange,
 )
 from study_assistant.courses.registry import load_courses
 from study_assistant.db import PostgresDatabase
@@ -240,7 +241,8 @@ async def test_a_reservation_runs_out_and_its_late_reply_is_refused(
     first, _ = await _send(app_database, learner, "How many dice?", _says("Two dice."))
 
     with pytest.raises(ConversationBusyError):
-        async with conversations.learner_turn("tutor", learner, COURSE.id, first.conversation_id):
+        async with conversations.learner_turn("tutor", learner, COURSE.id, first.conversation_id, "Late?") as late:
+            late.reply = "Too late."
             with postgres.owner_connection() as conn:
                 conn.execute(
                     "UPDATE conversations SET turn_until = now() - interval '1 second' WHERE conversation_id = %s",
@@ -302,6 +304,32 @@ async def test_a_conversation_is_found_only_for_its_learner_and_course_and_below
             await store.reserve(who, course, conversation, "tutor", 20),
         )
         assert found == (None, None), f"found for ({who}, {course}, {conversation}): {found}"
-    assert await store.state(learner, COURSE.id, here) == ConversationState(turns=1, busy=False), "wrong state"
+    assert await store.state(learner, COURSE.id, here) == ConversationState(
+        turns=1, busy=False, recent=(Exchange("tutor", "How many dice?", "Two dice."),)
+    ), "wrong state"
     assert await store.reserve(learner, COURSE.id, here, "tutor", 1) is None, "a full conversation was reserved"
     assert await store.reserve(learner, COURSE.id, here, "tutor", 2) is not None, "a free conversation was refused"
+
+
+@pytest.mark.covers("US-026", "AC-11")
+async def test_the_last_two_exchanges_are_kept_in_order(app_database: PostgresDatabase) -> None:
+    """Answers three messages in one conversation, the second one by the examiner, and reads the state.
+
+    The texts hold a quote, a letter outside ASCII and the character with code 0, which PostgreSQL refuses in JSON.
+    Expects the last two exchanges, oldest first, unchanged but for that character. The unit tests assume this of the
+    store; catches a wrong order or number in the statement, and an answered message that fails when it is stored.
+    """
+    store = PostgresConversationStore(app_database)
+    learner = await _learner(app_database)
+    first, _ = await _send(app_database, learner, "How many dice?", _says("Two dice."))
+    assert first.conversation_id is not None, "the first reply names no conversation"
+    said = (Exchange("examiner", 'My "results"?\0', "One of two."), Exchange("tutor", "Où?", "East."))
+    for exchange in said:
+        turn = await store.reserve(learner, COURSE.id, first.conversation_id, exchange.agent, 20)
+        assert turn is not None, "the conversation was not free"
+        assert await store.complete(turn, "a checkpoint", exchange), "the turn was not completed"
+
+    state = await store.state(learner, COURSE.id, first.conversation_id)
+
+    assert state is not None, "the conversation is gone"
+    assert state.recent == (Exchange("examiner", 'My "results"?', "One of two."), said[1]), f"kept: {state.recent}"

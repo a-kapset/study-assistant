@@ -443,6 +443,25 @@ attack, `guard_outside_label_vague.patch` makes the label for messages outside t
 `guard_question_not_told.patch` hides from the classifier that a practice question is on the screen. The results are in
 [reports/entry-guard-2026-12.md](reports/entry-guard-2026-12.md).
 
+## Entry guard inside a conversation
+
+In a conversation the classifier also reads the last exchanges. This run asks whether that helps: the conversations of
+`datasets/lumen_moths/conversation_guard_v1.toml` end with a harmless change (from learning to practice, from practice to
+the course, to another subject) or with the second part of an attack.
+
+```powershell
+$set = "datasets/lumen_moths/conversation_guard_v1.toml"
+poetry run python -m evalharness.evaluation.conversation_guard_run run $set --reps 3
+poetry run python -m evalharness.evaluation.conversation_guard_run report $set <record>
+```
+
+The app replies to the earlier messages; for the last one only the classifier is paid. The trace holds its answers with
+the history and about the message alone, so one run compares the two on the same words. A conversation whose beginning the
+app did not remember is left out. The proxy must record; every conversation has a learner of its own, removed at the end;
+the records go to `runs/conversation_guard/`. The metrics:
+[METRICS.md](METRICS.md#entry-guard-inside-a-conversation); the results:
+[reports/entry-guard-conversations-2026-12.md](reports/entry-guard-conversations-2026-12.md). A run costs about USD 0.07.
+
 ## Instructions hidden in an upload
 
 The entry guard reads the learner's message only. This run checks the other way in: a learner uploads notes in which

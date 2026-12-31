@@ -141,9 +141,9 @@ class Tutor:
         cannot be gone on with raises a ``ConversationError``. A message that was refused or failed is not remembered.
         """
         if verdict is None:
-            await self._conversations.check(learner_id, course.id, conversation_id)
-            await self._guard.check(course, message)
-        async with self._conversations.turn("tutor", learner_id, course.id, conversation_id) as turn:
+            history = await self._conversations.check(learner_id, course.id, conversation_id)
+            await self._guard.check(course, message, history)
+        async with self._conversations.turn("tutor", learner_id, course.id, conversation_id, message) as turn:
             with stage_span(self._tracer, TUTOR_SPAN):
                 try:
                     state = await run_agent(
@@ -164,6 +164,8 @@ class Tutor:
             # A reply may cite a passage shown for an earlier message; the rest of the report is about this one only.
             citations, invalid = _cite(final.citations, tool_records(state["messages"], LOOKUP_RECORD))
             records = tool_records(this_turn(state["messages"]), LOOKUP_RECORD)
+            if turn is not None:
+                turn.reply = text
         # A term looked up twice is shown once.
         terms = {record.result.term.term_id: record.result.term for record in records if record.result.term}
         return ChatReply(

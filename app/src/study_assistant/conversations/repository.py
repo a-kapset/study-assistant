@@ -1,6 +1,7 @@
 """Conversations in PostgreSQL: whose they are, and the checkpoints that hold what was said."""
 
 from collections.abc import Sequence
+from dataclasses import asdict
 from typing import Any, override
 from uuid import UUID
 
@@ -11,8 +12,16 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.postgres.base import BasePostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
-from study_assistant.conversations.service import Agent, ConversationNotFoundError, ConversationState, Turn
+from study_assistant.conversations.service import (
+    EXCHANGES_KEPT,
+    Agent,
+    ConversationNotFoundError,
+    ConversationState,
+    Exchange,
+    Turn,
+)
 from study_assistant.db import Connection, Database
 
 # How long a message keeps others out when the app dies before answering it. Longer than a message normally takes;
@@ -21,7 +30,7 @@ _RESERVED_FOR = "5 minutes"
 
 # The learner and the course are part of every condition: a conversation of another learner or course is not found.
 _STATE = """
-SELECT turns, coalesce(turn_until > now(), false) FROM conversations
+SELECT turns, coalesce(turn_until > now(), false), recent FROM conversations
 WHERE conversation_id = %s AND learner_id = %s AND course_id = %s
 """
 
@@ -39,8 +48,14 @@ WHERE conversation_id = %s AND learner_id = %s AND course_id = %s AND turns < %s
 RETURNING turn_token, {{checkpoint}}
 """
 
-_COMPLETE = """
-UPDATE conversations SET turns = turns + 1, {checkpoint} = %s, turn_token = NULL, turn_until = NULL
+# The new exchange is added at the end, and only the last ones are kept.
+_COMPLETE = f"""
+UPDATE conversations SET turns = turns + 1, {{checkpoint}} = %s, turn_token = NULL, turn_until = NULL, recent = (
+    SELECT jsonb_agg(exchange ORDER BY place) FROM (
+        SELECT exchange, place FROM jsonb_array_elements(recent || %s) WITH ORDINALITY AS said (exchange, place)
+        ORDER BY place DESC LIMIT {EXCHANGES_KEPT}
+    ) AS last_said
+)
 WHERE conversation_id = %s AND turn_token = %s
 """
 
@@ -59,11 +74,13 @@ class PostgresConversationStore:
         self._database = database
 
     async def state(self, learner_id: UUID, course_id: str, conversation_id: UUID) -> ConversationState | None:
-        """Read how many messages the conversation has and whether one is being answered."""
+        """Read how many messages the conversation has, whether one is being answered, and the last exchanges."""
         async with self._database.connection() as conn:
             cursor = await conn.execute(_STATE, (conversation_id, learner_id, course_id))
             row = await cursor.fetchone()
-        return None if row is None else ConversationState(turns=row[0], busy=row[1])
+        if row is None:
+            return None
+        return ConversationState(turns=row[0], busy=row[1], recent=tuple(Exchange(**said) for said in row[2]))
 
     async def start(self, learner_id: UUID, course_id: str, agent: Agent) -> Turn:
         """Insert a conversation that is reserved from the start."""
@@ -88,12 +105,14 @@ class PostgresConversationStore:
             return None
         return Turn(conversation_id=conversation_id, token=row[0], agent=agent, checkpoint_id=row[1])
 
-    async def complete(self, turn: Turn, checkpoint_id: str) -> bool:
-        """Move the agent on and free the conversation, if the turn still holds it."""
+    async def complete(self, turn: Turn, checkpoint_id: str, exchange: Exchange) -> bool:
+        """Move the agent on, keep the exchange and free the conversation, if the turn still holds it."""
+        # PostgreSQL cannot store the character with code 0 in JSON; without this the answered message would fail here.
+        said = {name: value.replace(chr(0), "") for name, value in asdict(exchange).items()}
         async with self._database.connection() as conn:
             cursor = await conn.execute(
                 sql.SQL(_COMPLETE).format(checkpoint=_checkpoint_column(turn.agent)),
-                (checkpoint_id, turn.conversation_id, turn.token),
+                (checkpoint_id, Jsonb(said), turn.conversation_id, turn.token),
             )
             return cursor.rowcount == 1
 

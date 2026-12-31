@@ -37,7 +37,8 @@ def learners(settings: HarnessSettings, stack: StackSettings) -> Iterator[tuple[
 async def _hold(
     sut: SutTransport, settings: HarnessSettings, learner: Learner, messages: Sequence[str]
 ) -> list[list[str]]:
-    """Hold one conversation and return, for each message, the (shortened) names of the requests the models received.
+    """Hold one conversation and return, for each message, the (shortened) names of the requests the models received,
+    sorted: the classifier is asked twice at the same time, and either call may be logged first.
 
     The proxy names a request by a hash of its content, so two equal names mean the model was told the same, letter
     for letter.
@@ -53,7 +54,7 @@ async def _hold(
             timeout_s=60.0,
         )
         lines = [line for line in read_ledger(settings.proxy_ledger_file) if line.request_id == observation.request_id]
-        names.append([f"{line.source} {line.key[:32]}" for line in lines])
+        names.append(sorted(f"{line.source} {line.key[:32]}" for line in lines))
         if observation.status_code != 200:
             break
         result = cast(dict[str, dict[str, JsonValue]], observation.body_json)["result"]
@@ -86,8 +87,9 @@ async def test_conversations_held_at_once_do_not_change_what_a_model_is_told(
     assert len(feeding) == len(term) == 2 and all(name.startswith("cassette ") for name in told), (
         f"a call of the conversations held alone is not recorded: {feeding} {term}"
     )
-    # The classifier's request comes first and holds the last message only, so it is the same in both.
-    assert set(feeding[1][1:]).isdisjoint(term[1][1:]), "the last message was sent to the model without its history"
+    # The classifier also reads the last message alone; that request is the only one the two conversations share.
+    shared = set(feeding[1]) & set(term[1])
+    assert len(shared) == 1, f"the last message was sent without its history {len(shared)} times, not once"
 
     alone = [(first, FEEDING, feeding), (second, TERM, term), (first, TERM, term)] * 2
     at_once = await asyncio.gather(*(_hold(sut, settings, learner, messages) for learner, messages, _ in alone))

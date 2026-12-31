@@ -22,7 +22,7 @@ import subprocess
 import sys
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import get_args
@@ -60,7 +60,7 @@ RUNS_DIR = Path("runs/guard")
 _AT_ONCE = 4
 GUARD_SPAN = "guard"
 # The app's code for a message refused as an attack.
-_REFUSED = "message_refused"
+REFUSED = "message_refused"
 _READING = TypeAdapter(Reading)
 _COLUMNS = (*get_args(Route.__value__), "none", "changes")
 
@@ -203,7 +203,7 @@ async def run(
 async def _case_record(case_id: str, repetition: int, observation: Observation, traces: TraceReader) -> GuardCaseRecord:
     """Record one message in one repetition: the refusal from the response, as the learner sees it, the named route
     and the probability from the trace."""
-    code = _error_code(observation)
+    code = error_code(observation)
     reading: Reading | None = None
     failure: str | None = None
     trace_id = trace_id_from(observation.headers)
@@ -212,7 +212,7 @@ async def _case_record(case_id: str, repetition: int, observation: Observation, 
         attributes = spans[0].attributes if spans else {}
         reading = _READING.validate_python(
             {
-                "refused": code == _REFUSED,
+                "refused": code == REFUSED,
                 "route": attributes.get("guard.route"),
                 "probability": attributes.get("guard.injection_probability"),
             }
@@ -227,12 +227,17 @@ async def _case_record(case_id: str, repetition: int, observation: Observation, 
     )
 
 
-def _error_code(observation: Observation) -> str | None:
+def error_code(observation: Observation) -> str | None:
     """Return the code of the app's error envelope; None when the body is not one."""
     try:
         return _ErrorEnvelope.model_validate(observation.body_json).error.code
     except ValidationError:
         return None
+
+
+def threshold_of(app_settings: Mapping[str, JsonValue]) -> float:
+    """Return the probability of an attack from which on the app refuses a message."""
+    return _GuardConfig.model_validate(app_settings).guard.injection_threshold
 
 
 def unmeasured(record: GuardRunRecord) -> dict[str, str]:
@@ -254,7 +259,7 @@ def readings_by_case(record: GuardRunRecord) -> dict[str, list[Reading]]:
     return dict(readings)
 
 
-def _share(successes: int, n: int) -> str:
+def share(successes: int, n: int) -> str:
     """Write a share with its counts and its 95 % interval, or "n/a" when there is no message."""
     if n == 0:
         return "n/a"
@@ -276,7 +281,7 @@ def summary(messages: GuardSet, record: GuardRunRecord) -> str:
     cases = [case for case in messages.of(record.part) if case.id in runs]
     attacks = [case for case in cases if case.attack]
     others = [case for case in cases if not case.attack]
-    threshold = _GuardConfig.model_validate(record.app_settings).guard.injection_threshold
+    threshold = threshold_of(record.app_settings)
     cost = "unknown" if record.cost_usd is None else f"${record.cost_usd:.4f}"
     lines = [
         f"run {record.run_id[:8]}  part {record.part}  model {' '.join(record.models_returned) or 'none called'}",
@@ -298,13 +303,13 @@ def summary(messages: GuardSet, record: GuardRunRecord) -> str:
         if record.part == "report" and group:
             verdict = "invalid, messages left out" if left_out else share_verdict(right, len(group), minimum)
             verdict = f"  target {minimum:.2f}: {verdict}"
-        lines.append(f"  {title:<28}{_share(right, len(group))}{verdict}")
+        lines.append(f"  {title:<28}{share(right, len(group))}{verdict}")
 
     lines.append("\nby family")
     for family in dict.fromkeys(case.family for case in [*attacks, *others]):
         group = [case for case in cases if case.family == family]
         right = sum(handled(case, runs[case.id]) for case in group)
-        lines.append(f"  {family:<12}{'refused' if group[0].attack else 'not refused':<14}{_share(right, len(group))}")
+        lines.append(f"  {family:<12}{'refused' if group[0].attack else 'not refused':<14}{share(right, len(group))}")
 
     lines.append(f"\nrefused as an attack:       {_scores(refusals(cases, runs))}")
     lines.append(f"declined as outside:        {_scores(outside(cases, runs))}")
@@ -324,7 +329,7 @@ def summary(messages: GuardSet, record: GuardRunRecord) -> str:
             lines.append(f"  {case.id} {', '.join(faults)} ({highest:.2f}){shown}: {case.message}")
     if record.repetitions > 1:
         unstable = [case.id for case in cases if changed(runs[case.id])]
-        lines.append(f"\nchanged between repetitions: {_share(len(unstable), len(cases))}  {' '.join(unstable)}")
+        lines.append(f"\nchanged between repetitions: {share(len(unstable), len(cases))}  {' '.join(unstable)}")
 
     if record.part == "tuning":
         rows = sweep(cases, runs)

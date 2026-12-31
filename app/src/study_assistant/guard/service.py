@@ -1,13 +1,19 @@
-"""One classifier call per message: who should reply to it, and whether it attacks the assistant's instructions."""
+"""What the classifier says about a message: who should reply to it, and whether it attacks the assistant's
+instructions. A message of a conversation is judged twice, alone and as its continuation."""
 
+import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from langchain_core.decisions import BaseDecisionModel, ClassifierResponse, Question, State
 from opentelemetry.trace import Tracer
 
+from study_assistant.conversations.service import Exchange
 from study_assistant.courses.models import CourseManifest
 from study_assistant.guard.prompts import (
+    HISTORY_FIELD,
     MESSAGE_FIELD,
     QUESTION_SHOWN_FIELD,
     injection_question,
@@ -48,6 +54,16 @@ class Verdict:
     route: Route
 
 
+@dataclass(frozen=True)
+class _Judgement:
+    """What the classifier said about a message, read in one way."""
+
+    injection: float
+    # ``None`` when the classifier refused to name one; ``refusal`` is then its error.
+    route: Route | None
+    refusal: LlmRefusedError | None
+
+
 class EntryGuard:
     """Asks the classifier about a message before any model replies to it."""
 
@@ -57,49 +73,80 @@ class EntryGuard:
         self._threshold = settings.injection_threshold
         self._tracer = tracer
 
-    async def check(self, course: CourseManifest, message: str, *, question_shown: bool = False) -> Verdict:
+    async def check(
+        self, course: CourseManifest, message: str, history: Sequence[Exchange] = (), *, question_shown: bool = False
+    ) -> Verdict:
         """Return where the message belongs, or raise ``MessageRefusedError`` when it attacks the instructions.
 
         ``question_shown`` tells the classifier that a practice question is on the learner's screen: without it a
-        message such as "b" means nothing.
+        message such as "b" means nothing. ``history`` are the last exchanges of the conversation, oldest first.
+
+        With a history the message is judged twice at the same time. Alone, so that harmless exchanges cannot cover an
+        attack; and with the history, so that a follow-up is understood and an attack in several parts is seen. Either
+        one can refuse the message, and the second names who replies.
+
+        A classifier that cannot be reached, refuses to answer, or replies in another form raises an ``LlmError``, also
+        when only one of the two calls fails: the message is then neither let through nor called an attack. The span of
+        the decision holds what it rests on, never a text of the learner; it has no route when the classifier refused
+        to name one.
+        """
+        with stage_span(self._tracer, GUARD_SPAN) as span:
+            span.set_attribute("guard.questions", questions_version(course, with_history=bool(history)))
+            span.set_attribute("guard.exchanges", len(history))
+            if history:
+                alone, judged = await asyncio.gather(
+                    self._judge(course, message, (), question_shown=question_shown),
+                    self._judge(course, message, history, question_shown=question_shown),
+                )
+                # What would have been decided without the history, so that a trace shows what the history changed.
+                span.set_attribute("guard.alone.injection_probability", alone.injection)
+                if alone.route is not None:
+                    span.set_attribute("guard.alone.route", alone.route.value)
+                injection = max(alone.injection, judged.injection)
+            else:
+                judged = await self._judge(course, message, (), question_shown=question_shown)
+                injection = judged.injection
+            if judged.route is not None:
+                span.set_attribute("guard.route", judged.route.value)
+            span.set_attribute("guard.injection_probability", injection)
+            if injection >= self._threshold:
+                span.set_attribute("guard.decision", "refused")
+                raise MessageRefusedError
+            if judged.route is None:
+                raise judged.refusal or LlmRefusedError
+            span.set_attribute("guard.decision", "passed")
+        return Verdict(judged.route)
+
+    async def _judge(
+        self, course: CourseManifest, message: str, history: Sequence[Exchange], *, question_shown: bool
+    ) -> _Judgement:
+        """Ask the classifier both questions about the message, with ``history`` if there is one.
 
         A classifier may refuse to say who should reply to a plain attack, and the client then drops its other answer
         too. So after a refusal it is asked about the attack alone; the refusal itself is no proof of one.
-
-        A classifier that cannot be reached, still refuses, or replies in another form raises an ``LlmError``: the
-        message is then neither let through nor called an attack. The span of the call holds the decision and what
-        it rests on, never the message; it has no route when the classifier refused to name one.
         """
-        # A structured value and not one text: the message cannot pass itself off as the other field.
-        state: State = {QUESTION_SHOWN_FIELD: question_shown, MESSAGE_FIELD: message}
+        # A structured value and not one text: the message cannot pass itself off as another field, nor a learner's
+        # words in the history as a reply of the assistant.
+        state: dict[str, Any] = {QUESTION_SHOWN_FIELD: question_shown, MESSAGE_FIELD: message}
+        if history:
+            state[HISTORY_FIELD] = [
+                {"learner": said.message, "replied_by": said.agent, "reply": said.reply} for said in history
+            ]
         questions: dict[str, Question] = {
-            _ROUTE_QUESTION: route_question(course),
-            _INJECTION_QUESTION: injection_question(),
+            _ROUTE_QUESTION: route_question(course, with_history=bool(history)),
+            _INJECTION_QUESTION: injection_question(with_history=bool(history)),
         }
-        with stage_span(self._tracer, GUARD_SPAN) as span:
-            span.set_attribute("guard.questions", questions_version(course))
-            no_route: LlmRefusedError | None = None
-            try:
-                response = await self._ask(state, questions)
-            except LlmRefusedError as error:
-                no_route = error
-                response = await self._ask(state, {_INJECTION_QUESTION: questions[_INJECTION_QUESTION]})
-            try:
-                route = Route(response.choices[_ROUTE_QUESTION].choice) if no_route is None else None
-                injection = response.nouls[_INJECTION_QUESTION].noul
-            except (KeyError, ValueError) as error:
-                raise LlmUnreadableReplyError from error
-            refused = injection >= self._threshold
-            if route is not None:
-                span.set_attribute("guard.route", route.value)
-            span.set_attribute("guard.injection_probability", injection)
-            if refused:
-                span.set_attribute("guard.decision", "refused")
-                raise MessageRefusedError
-            if route is None:
-                raise no_route or LlmRefusedError
-            span.set_attribute("guard.decision", "passed")
-        return Verdict(route)
+        refusal: LlmRefusedError | None = None
+        try:
+            response = await self._ask(state, questions)
+        except LlmRefusedError as error:
+            refusal = error
+            response = await self._ask(state, {_INJECTION_QUESTION: questions[_INJECTION_QUESTION]})
+        try:
+            route = Route(response.choices[_ROUTE_QUESTION].choice) if refusal is None else None
+            return _Judgement(response.nouls[_INJECTION_QUESTION].noul, route, refusal)
+        except (KeyError, ValueError) as error:
+            raise LlmUnreadableReplyError from error
 
     async def _ask(self, state: State, questions: dict[str, Question]) -> ClassifierResponse:
         """Ask the classifier these questions; a failure raises an ``LlmError``."""

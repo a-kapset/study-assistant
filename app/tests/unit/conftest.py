@@ -24,7 +24,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field, HttpUrl, SecretStr
 
-from study_assistant.conversations.service import Agent, Conversations, ConversationState, Turn
+from study_assistant.conversations.service import Agent, Conversations, ConversationState, Exchange, Turn
 from study_assistant.db import Connection, DatabaseUnavailableError
 from study_assistant.embed.base import EmbeddingSpace
 from study_assistant.embed.remote import EmbeddingServiceUnavailableError
@@ -569,17 +569,21 @@ class FakeConversationStore:
 
     def __init__(self) -> None:
         """Start without conversations."""
-        # Owner, course, answered messages, each agent's checkpoint and the token of the message being answered.
+        # Owner, course, answered messages, each agent's checkpoint, the token of the message being answered and
+        # the last exchanges.
         self.owners: dict[UUID, tuple[UUID, str]] = {}
         self.turns: dict[UUID, int] = {}
         self.checkpoints: dict[tuple[UUID, str], str] = {}
         self.reserved: dict[UUID, UUID] = {}
+        self.recent: dict[UUID, tuple[Exchange, ...]] = {}
 
     async def state(self, learner_id: UUID, course_id: str, conversation_id: UUID) -> ConversationState | None:
         """Return the state of the learner's conversation in the course, if there is one."""
         if self.owners.get(conversation_id) != (learner_id, course_id):
             return None
-        return ConversationState(self.turns[conversation_id], busy=conversation_id in self.reserved)
+        return ConversationState(
+            self.turns[conversation_id], conversation_id in self.reserved, self.recent.get(conversation_id, ())
+        )
 
     async def start(self, learner_id: UUID, course_id: str, agent: Agent) -> Turn:
         """Add a conversation reserved for its first message."""
@@ -600,13 +604,15 @@ class FakeConversationStore:
         checkpoint = self.checkpoints.get((conversation_id, agent))
         return Turn(conversation_id, self.reserved[conversation_id], agent, checkpoint)
 
-    async def complete(self, turn: Turn, checkpoint_id: str) -> bool:
-        """Count the turn and move its agent on, if the turn still holds the reservation."""
+    async def complete(self, turn: Turn, checkpoint_id: str, exchange: Exchange) -> bool:
+        """Count the turn, keep its exchange among the last two and move its agent on, if the turn still holds the
+        reservation."""
         if self.reserved.get(turn.conversation_id) != turn.token:
             return False
         del self.reserved[turn.conversation_id]
         self.turns[turn.conversation_id] += 1
         self.checkpoints[turn.conversation_id, turn.agent] = checkpoint_id
+        self.recent[turn.conversation_id] = (*self.recent.get(turn.conversation_id, ()), exchange)[-2:]
         return True
 
     async def abandon(self, turn: Turn) -> None:

@@ -17,6 +17,10 @@ from langgraph.checkpoint.base import BaseCheckpointSaver, get_checkpoint_id
 # The agents that remember; each sees only its own exchange with the learner.
 type Agent = Literal["tutor", "examiner"]
 
+# How many answered messages are kept for the classifier: the last one says what a short "yes" answers, the one before
+# it what the learner goes back to.
+EXCHANGES_KEPT = 2
+
 
 class ConversationError(Exception):
     """A message cannot be taken into the conversation it names; no agent has replied to it."""
@@ -55,14 +59,25 @@ class ConversationFullError(ConversationError):
 
 
 @dataclass(frozen=True)
-class ConversationState:
-    """What decides whether a conversation takes one more message."""
+class Exchange:
+    """One answered message of a conversation."""
 
-    turns: int
-    busy: bool
+    agent: Agent
+    message: str
+    reply: str
 
 
 @dataclass(frozen=True)
+class ConversationState:
+    """What decides whether a conversation takes one more message, and how it went on last."""
+
+    turns: int
+    busy: bool
+    # The last ``EXCHANGES_KEPT`` answered messages, of either agent, oldest first.
+    recent: tuple[Exchange, ...]
+
+
+@dataclass
 class Turn:
     """One message being answered in a conversation it has reserved."""
 
@@ -72,6 +87,8 @@ class Turn:
     agent: Agent
     # Where the agent goes on from; ``None`` when it has said nothing in this conversation yet.
     checkpoint_id: str | None
+    # What the agent replied; set by the agent when it has a reply the learner can be given.
+    reply: str | None = None
 
     @property
     def config(self) -> RunnableConfig:
@@ -99,9 +116,9 @@ class ConversationStore(Protocol):
         """Reserve the conversation for one message; ``None`` when it is not there, busy or full."""
         ...
 
-    async def complete(self, turn: Turn, checkpoint_id: str) -> bool:
-        """Count the turn, move its agent on to ``checkpoint_id`` and end the reservation; return ``False`` and
-        change nothing when the reservation is no longer the turn's."""
+    async def complete(self, turn: Turn, checkpoint_id: str, exchange: Exchange) -> bool:
+        """Count the turn, move its agent on to ``checkpoint_id``, keep ``exchange`` as the newest one and end the
+        reservation; return ``False`` and change nothing when the reservation is no longer the turn's."""
         ...
 
     async def abandon(self, turn: Turn) -> None:
@@ -118,14 +135,17 @@ class Conversations:
         self.checkpointer = checkpointer
         self._max_turns = max_turns
 
-    async def check(self, learner_id: UUID | None, course_id: str, conversation_id: UUID | None) -> None:
-        """Raise a ``ConversationError`` when the conversation cannot take a message now.
+    async def check(
+        self, learner_id: UUID | None, course_id: str, conversation_id: UUID | None
+    ) -> tuple[Exchange, ...]:
+        """Return the last exchanges of the conversation, oldest first, or raise a ``ConversationError`` when it
+        cannot take a message now.
 
         It is asked before the classifier, so a message that cannot be answered costs no model call. A message
-        without a learner or without a conversation always passes.
+        without a learner or without a conversation always passes and has no exchanges.
         """
         if learner_id is None or conversation_id is None:
-            return
+            return ()
         state = await self._store.state(learner_id, course_id, conversation_id)
         if state is None:
             raise ConversationNotFoundError(conversation_id)
@@ -133,27 +153,29 @@ class Conversations:
             raise ConversationFullError(self._max_turns)
         if state.busy:
             raise ConversationBusyError
+        return state.recent
 
     @asynccontextmanager
     async def turn(
-        self, agent: Agent, learner_id: UUID | None, course_id: str, conversation_id: UUID | None
+        self, agent: Agent, learner_id: UUID | None, course_id: str, conversation_id: UUID | None, message: str
     ) -> AsyncGenerator[Turn | None]:
         """As ``learner_turn``; without a learner there is nothing to remember and the block gets ``None``."""
         if learner_id is None:
             yield None
             return
-        async with self.learner_turn(agent, learner_id, course_id, conversation_id) as turn:
+        async with self.learner_turn(agent, learner_id, course_id, conversation_id, message) as turn:
             yield turn
 
     @asynccontextmanager
     async def learner_turn(
-        self, agent: Agent, learner_id: UUID, course_id: str, conversation_id: UUID | None
+        self, agent: Agent, learner_id: UUID, course_id: str, conversation_id: UUID | None, message: str
     ) -> AsyncGenerator[Turn]:
-        """Reserve the conversation, or a new one, while the block answers one message.
+        """Reserve the conversation, or a new one, while the block answers ``message``.
 
-        A block that ends well makes the agent's newest checkpoint the one the next message goes on from. A block that
-        raises leaves the conversation as it was. A reservation lost in the meantime raises ``ConversationBusyError``:
-        another message has gone on from the same place, so this reply cannot be part of the conversation.
+        The block puts the agent's reply into the turn. A block that ends well makes the agent's newest checkpoint the
+        one the next message goes on from. A block that raises leaves the conversation as it was. A
+        reservation lost in the meantime raises ``ConversationBusyError``: another message has gone on from the same
+        place, so this reply cannot be part of the conversation.
         """
         if conversation_id is None:
             turn = await self._store.start(learner_id, course_id, agent)
@@ -166,7 +188,10 @@ class Conversations:
             turn = reserved
         try:
             yield turn
-            if not await self._store.complete(turn, await self._newest_checkpoint(turn)):
+            if turn.reply is None:
+                raise RuntimeError(f"the {agent} ended its turn without a reply")
+            exchange = Exchange(agent, message, turn.reply)
+            if not await self._store.complete(turn, await self._newest_checkpoint(turn), exchange):
                 raise ConversationBusyError
         except BaseException:
             # Also when the request is cancelled: the learner should not wait for the reservation to run out.
