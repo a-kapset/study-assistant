@@ -379,6 +379,21 @@ async def test_an_old_number_is_found_after_more_practice(habit: str, last: str,
     assert f"nothing was looked up: {unread}" in report
 
 
+async def test_a_reply_with_the_first_number_is_wrong_when_another_one_is_asked_for() -> None:
+    """Lets the second message ask for another number, which is 5, while the app tells the first question's number of
+    now, 4. Expects "stale" and the report to count it apart. Then makes both numbers equal and expects a refusal. An
+    app that only brings the first number up to date would otherwise pass."""
+    good = talk_set().model_dump()
+    talks = LongTalkSet.model_validate({**good, "changed": [{**good["changed"][0], "other_sql": "same"}]})
+    record = await held("changed", FakeStack(), talks)
+    assert verdicts(record) == ["right", "stale"]
+    assert (record.talks[0].messages[1].before, record.talks[0].messages[1].now) == (Decimal(4), Decimal(5))
+    assert "asks for another number: stale 1" in summary(talks, record)
+    equal = LongTalkSet.model_validate({**good, "changed": [{**good["changed"][0], "other_sql": "count"}]})
+    with pytest.raises(RunRefused, match="weak_question"):
+        await held("changed", FakeStack(), equal)
+
+
 async def test_a_number_that_does_not_change_is_refused_before_any_message() -> None:
     """Gives a query that finds the same number both times. Expects a refusal and no message: an old number could not be
     told from a new one."""

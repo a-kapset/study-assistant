@@ -7,19 +7,22 @@ was shown before writing the message.
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, cast, override
 from uuid import UUID
 
 import structlog
-from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, ModelResponse
 from langchain.tools import BaseTool, ToolRuntime, tool
 from langchain.tools.tool_node import ToolCallRequest
+from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+from langgraph.runtime import Runtime
+from opentelemetry.trace import Tracer
 from opentelemetry.util.types import AttributeValue
 from pydantic import Field, TypeAdapter
 
-from study_assistant.agent_run import ToolRecord, ToolReply, ToolResult, call_order
+from study_assistant.agent_run import ToolRecord, ToolReply, ToolResult, call_order, this_turn
 from study_assistant.courses.models import CourseManifest
 from study_assistant.examiner.prompts import (
     ALREADY_ANSWERED,
@@ -39,6 +42,7 @@ from study_assistant.examiner.prompts import (
     invalid_text,
     next_question_text,
     query_description,
+    refreshed_text,
     rows_text,
 )
 from study_assistant.exams.progress_sql import (
@@ -57,11 +61,15 @@ from study_assistant.exams.service import (
     UnknownOptionError,
     normalise_selection,
 )
+from study_assistant.tracing import stage_span
 
 START_TOOL = "start_session"
 QUESTION_TOOL = "get_question"
 SUBMIT_TOOL = "submit_answer"
 QUERY_TOOL = "query_progress"
+
+# The span of an earlier query the app runs again before the model reads the learner's message.
+REFRESH_SPAN = "refresh_results"
 
 # How a tool call went. "ok": it did or returned something. "empty": it worked and there was nothing to return.
 # "denied": the call asked for something that is not allowed, and it was refused. "error": it failed or was called
@@ -107,6 +115,8 @@ class ExaminerRun:
     # The current session, and its question that waits for an answer after this run.
     session_id: UUID | None
     question: Question | None
+    # The note with an earlier query's rows of now; ``None`` when no query was made or it could not be run again.
+    refreshed: str | None = None
     # How many tool calls have ended, and the signal that one more has.
     ended: int = 0
     one_ended: asyncio.Condition = field(default_factory=asyncio.Condition)
@@ -115,6 +125,59 @@ class ExaminerRun:
 # A plain name, not a "type" statement: LangChain does not see through that one, takes the parameter for an argument of
 # the model and fails on it.
 _Runtime = ToolRuntime[ExaminerRun, AgentState[Any]]
+
+
+def _last_query(messages: Sequence[AnyMessage]) -> str | None:
+    """Return the newest query of the conversation that worked, with or without rows."""
+    for message in reversed(messages):
+        if isinstance(message, ToolMessage):
+            result = EXAM_RECORD.validate_python(message.artifact).result
+            if result.query is not None and result.status in ("ok", "empty"):
+                return result.query
+    return None
+
+
+class RefreshedResults(AgentMiddleware[AgentState[Any], ExaminerRun]):
+    """Runs the last query of the conversation again and shows the model its rows right before the learner's message.
+
+    A short message such as "and now?" means the number asked for before, and results change outside the conversation
+    too. The note is part of the request only and is not stored, so a long conversation never holds old ones.
+    """
+
+    def __init__(self, progress: ProgressQueries, tracer: Tracer) -> None:
+        """Keep where the query runs, and the tracer: what the app ran on its own is seen in the trace only."""
+        super().__init__()
+        self._progress = progress
+        self._tracer = tracer
+        self._log: structlog.typing.FilteringBoundLogger = structlog.get_logger(__name__)
+
+    @override
+    async def abefore_agent(self, state: AgentState[Any], runtime: Runtime[ExaminerRun]) -> None:
+        """Run the query once for the message. When it fails, the model goes on without the note and can still query."""
+        query = _last_query(state["messages"])
+        if query is None:
+            return
+        run = runtime.context
+        try:
+            with stage_span(self._tracer, REFRESH_SPAN) as span:
+                span.set_attribute("db.query.text", query)
+                run.refreshed = refreshed_text(query, await self._progress.run(run.learner_id, run.course.id, query))
+        except (QueryDeniedError, QueryInvalidError, ProgressDatabaseError) as error:
+            self._log.warning("progress_refresh_failed", course_id=run.course.id, error=str(error))
+
+    @override
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[ExaminerRun],
+        handler: Callable[[ModelRequest[ExaminerRun]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        """Put the note before the learner's message in every request of this run."""
+        note = request.runtime.context.refreshed
+        if note is None:
+            return await handler(request)
+        last = len(request.messages) - len(this_turn(request.messages)) - 1
+        messages = [*request.messages[:last], HumanMessage(note), *request.messages[last:]]
+        return await handler(request.override(messages=messages))
 
 
 class OneCallAtATime(AgentMiddleware[AgentState[Any], ExaminerRun]):

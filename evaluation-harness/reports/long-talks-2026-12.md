@@ -7,6 +7,9 @@ query: it repeated the old number or asked for an answer to the open question in
 Two more defects showed: the entry guard refuses harmless messages such as "ok thanks" because of the conversation
 before them, and a wish to practise can go to the tutor, which then makes up questions of its own or asks the learner for one.
 
+**Repaired since:** on 24 new conversations the current number was told in 11 before the change and in 20 after it. The
+first attempt had missed its target ([below](#the-repair)).
+
 The formulas are in [METRICS.md](../METRICS.md#longer-conversations); the conversations in
 [long_talks_v1.toml](../datasets/lumen_moths/long_talks_v1.toml).
 
@@ -76,6 +79,36 @@ shown (38 replies with citations), and no answer was stored that the learner had
 The defects with a clear right outcome are kept as four fixed scenarios in
 [long_talks_found_v1.toml](../datasets/lumen_moths/long_talks_found_v1.toml). Held twice, the two wrong routes failed both
 times. The two refusals did not come back after a slightly shorter history: they depend on the exact words before.
+
+## The repair
+
+The defect was found on the 24 conversations above, so every attempt was measured on 24 new ones, written before the
+change and held before and after it. The target was fixed before the run: at least 20 of 24.
+
+| Attempt | Right before | Right after | Target |
+|---|---|---|---|
+| 1. A note before the message: numbers may be old, query again | 10/24 | 11/23 | missed |
+| 2. The app runs the last query of the conversation again and shows its rows before the message | 11/24 = 0.46 (0.28-0.65) | **20/24 = 0.83 (0.64-0.93)** | **met** |
+
+**Why the first attempt failed.** Replies without a query fell from 12 to 6 of 24, so a check of "was a query made" would
+have called it a success. But 7 of the queries were for something else than 2 before: the model did not know which number
+a short message meant ("How many at present?" - all answers, not those without option c). On the old set it was right in
+14 of 23. The note was dropped.
+
+**The second attempt in detail** (all 24 paired: 9 conversations became right, none became wrong; exact McNemar p = 0.004):
+
+| Second message | Before | After |
+|---|---|---|
+| Asks for the same number again | 6/16 | 14/16 |
+| Asks for another number ("And option a?") | 5/8 | 6/8; at least 5 were required |
+
+- Both failures with the same number repeat a query that was wrong the first time: it counted the open session only.
+- **The two failures with another number got more confident.** "And option a?" was answered "0 of your answers" without a
+  query, where the examiner had asked for an answer to the open question before; the right number is 7.
+- Replies with two numbers were read: two before, two after, all four right.
+
+Runs: `7aed12c4`, `28f4a215`, `8c10ae68` (attempt 1), `bbe6794d`, `27674c4a` (attempt 2). Every conversation was held once.
+Whole practices in the chat were not held again after the second attempt. Paid for both: USD 0.47.
 
 ## Limits
 

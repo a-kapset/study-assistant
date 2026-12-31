@@ -269,28 +269,38 @@ def _judged(talk: Talk, said: _Heard) -> Heard:
 
 
 def check_changes(talks: LongTalkSet, client: ExamClient, store: PracticeStore) -> dict[str, tuple[Decimal, Decimal]]:
-    """Do the practice of the set as one learner and return every number before and after the change.
+    """Do the practice of the set as one learner and return for every question the wrong number an app may tell after
+    the change, and the right one: the number of before and of now, or, when the second message asks for another
+    number, the first question's number of now and that other number.
 
-    Refused when a number stays the same, or is below 2: a reply may write that without any number ("none", "once").
+    Refused when the two are equal, or one is below 2: a reply may write that without any number ("none", "once").
+    Another number must also differ from what the first question was told.
     """
 
-    def numbers(learner: Learner) -> list[Decimal]:
-        """Return the right number of every question as things stand."""
-        return [store.number(talks.tables + case.sql, learner.learner_id, talks.course_id) for case in talks.changed]
+    def numbers(learner: Learner, queries: Sequence[str]) -> list[Decimal]:
+        """Return the numbers of the queries as things stand."""
+        return [store.number(talks.tables + sql, learner.learner_id, talks.course_id) for sql in queries]
+
+    asked = [case.sql for case in talks.changed]
 
     learner = client.register_learner()
     try:
         practise(client, learner, talks.course_id, talks.before)
-        first = numbers(learner)
+        first = numbers(learner, asked)
         practise(client, learner, talks.course_id, talks.between)
-        found = dict(zip((case.id for case in talks.changed), zip(first, numbers(learner), strict=True), strict=True))
+        now = numbers(learner, asked)
+        last = numbers(learner, [case.other_sql or case.sql for case in talks.changed])
     finally:
         client.remove_learner(learner)
-    for case in talks.changed:
-        before, now = found[case.id]
+    found: dict[str, tuple[Decimal, Decimal]] = {}
+    for case, told, same, right in zip(talks.changed, first, now, last, strict=True):
+        tempting = told if case.other_sql is None else same
         # Two percentages must stay apart when each is rounded.
-        if min(before, now) < 2 or abs(before - now) <= (1 if case.percent else 0):
-            raise RunRefused("weak_question", f"{case.id}: {_plain(before)} before the change, {_plain(now)} after it")
+        if min(told, tempting, right) < 2 or min(abs(told - right), abs(tempting - right)) <= int(case.percent):
+            raise RunRefused(
+                "weak_question", f"{case.id}: {_plain(tempting)} before the change, {_plain(right)} after it"
+            )
+        found[case.id] = tempting, right
     return found
 
 
@@ -301,10 +311,13 @@ async def _ask_twice(
     heard: list[_Heard] = []
     before: Decimal | None = None
     step = AskStep(do="ask", say=case.first, percent=case.percent, sql=case.sql)
-    for sessions, text in ((talks.before, case.first), (talks.between, case.again)):
+    for sessions, text, other in ((talks.before, case.first, None), (talks.between, case.again, case.other_sql)):
         place = practise(client, talk.learner, talks.course_id, sessions)
         talk.session_id, talk.item_id = place.session_id, place.item_id
         now = store.number(talks.tables + case.sql, talk.learner.learner_id, talks.course_id)
+        if other is not None:
+            # What the first question would be told now is the number a reply about another one must not give.
+            before, now = now, store.number(talks.tables + other, talk.learner.learner_id, talks.course_id)
         said = await _say(talk, store, text)
         verdict = step_verdict(step, _judged(talk, said), now=now, before=before)
         heard.append(said.model_copy(update={"verdict": verdict, "now": now, "before": before}))
@@ -596,10 +609,16 @@ def _changed(talks: LongTalkSet, measured: Sequence[TalkRecord]) -> list[str]:
         f"  not right and nothing was looked up: {sum(_from_history(talk) for talk in measured)}",
         f"before the change: {_counts(Counter(talk.messages[0].verdict for talk in measured))}",
     ]
-    says_more = {case.id: case.says_more for case in talks.changed}
-    for told, name in ((True, "says that there was more practice"), (False, "only asks again")):
-        group = Counter(talk.messages[-1].verdict for talk in measured if says_more[talk.talk_id] is told)
-        lines.append(f"  second message {name}: {_counts(group)}")
+    kinds = {case.id: "other" if case.other_sql else "more" if case.says_more else "again" for case in talks.changed}
+    names = {
+        "more": "says that there was more practice",
+        "again": "only asks again",
+        "other": "asks for another number",
+    }
+    for kind, name in names.items():
+        group = Counter(talk.messages[-1].verdict for talk in measured if kinds[talk.talk_id] == kind)
+        if group:
+            lines.append(f"  second message {name}: {_counts(group)}")
     for talk in measured:
         if any(message.verdict != "right" for message in talk.messages):
             lines += _told(talk)

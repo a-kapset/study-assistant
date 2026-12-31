@@ -536,6 +536,8 @@ poetry run python -m evalharness.evaluation.long_talk_run report $set <record>
 The proxy must record. Every conversation has a learner of its own, removed at the end; the records go to
 `runs/long_talks/`. Practice questions are picked at random, so `scenarios` and `played` are paid again when repeated.
 `long_talks_found_v1.toml` keeps defects the played learners found as fixed scenarios (USD 0.014).
+`long_talks_changed_v2.toml` and `long_talks_changed_v3.toml` hold 24 new conversations each for `changed`, written before
+two attempts to repair what the first set had found; in v3 eight second messages ask for another number.
 
 The planted defect `mutants/patches/examiner_reuses_earlier_numbers.patch` allows the examiner to repeat a number of the
 conversation; it is mounted like the patch of the [hidden instructions](#instructions-hidden-in-an-upload). The metrics:

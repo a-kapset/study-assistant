@@ -22,6 +22,7 @@ from study_assistant.examiner.tools import (
     ExamToolResult,
     OneCallAtATime,
     OpenQuestion,
+    RefreshedResults,
     ToolStatus,
     practice_tools,
     query_tool,
@@ -95,6 +96,7 @@ class Examiner:
                 system_prompt=examiner_instructions(course),
                 middleware=[
                     call_limit(chat.max_model_calls),
+                    RefreshedResults(progress, tracer),
                     OneCallAtATime(),
                     ToolCallRecorder(tracer, ExamToolResult("error")),
                 ],

@@ -173,6 +173,16 @@ def _statuses(reply: ExaminerReply) -> list[tuple[str, str]]:
     return [(call.tool, call.status) for call in reply.tool_calls]
 
 
+def _said(request: dict[str, Any]) -> list[str]:
+    """Return the texts the request holds in the learner's name, the app's notes among them, in their order."""
+    texts = []
+    for entry in request["input"]:
+        if entry.get("role") == "user":
+            content = entry["content"]
+            texts.append(content if isinstance(content, str) else "".join(part["text"] for part in content))
+    return texts
+
+
 def _shown(request: dict[str, Any]) -> str:
     """Return the last tool result the model is shown in this request."""
     return tool_outputs(request)[-1]
@@ -577,3 +587,70 @@ async def test_tool_calls_of_a_later_message_run_and_are_reported_alone(stack: S
         second = await stack.send(tool_calls_reply(query, query), done[1], conversation_id=first.conversation_id)
 
     assert _statuses(second) == [(QUERY_TOOL, "ok")] * 2, f"the second reply reports {_statuses(second)}"
+
+
+def _query(sql: str = SQL) -> dict[str, object]:
+    """The model asks to run a query; every call returns a reply of its own, as a provider would."""
+    return tool_calls_reply((QUERY_TOOL, {"query": sql}))
+
+
+def _done() -> dict[str, object]:
+    """The model ends with a text, with an id of its own: a history holds a message id only once."""
+    return responses_api_reply([{"type": "output_text", "text": "Done.", "annotations": []}])
+
+
+@pytest.mark.covers("US-027", "AC-1")
+async def test_a_later_message_comes_with_the_last_results_of_now(stack: Stack) -> None:
+    """Counts the answers in the first message; the count then grows with every query. Sends two more messages about an
+    open question, each with a query of its own.
+
+    Expects the first message's requests without a note, and every later request with exactly one, right before the
+    learner's newest message, with the count of that moment. Catches a note that is missing after a tool call, holds an
+    old count, or is stored and piles up: the model would then read old numbers next to the new one."""
+    stack.progress = FakeProgressQueries(*(QueryRows(("count",), ((n,),), truncated=False) for n in (11, 12, 13, 14)))
+    session = await stack.open_session()
+    first = await stack.send(_query(), _done(), message="First")
+    assert not any("app_note" in text for r in stack.provider.requests for text in _said(r)), "a note without a history"
+
+    for message, count in (("Second", 12), ("Third", 14)):
+        await stack.send(
+            _query(), _done(), message=message, session_id=session, item_id="Q1", conversation_id=first.conversation_id
+        )
+        for request in stack.provider.requests:
+            said = _said(request)
+            assert sum("app_note" in text for text in said) == 1, f"{message}: the notes among {said}"
+            assert said[-1] == message and f"[{count}]" in said[-2], f"{message}: the last texts are {said[-2:]}"
+
+
+@pytest.mark.covers("US-027", "AC-1")
+async def test_the_newest_query_that_worked_is_run_again_for_the_same_learner(stack: Stack) -> None:
+    """Runs two queries that work, the last one without rows, and one that is refused, then sends a message for which
+    the model needs no tool.
+
+    Expects the second query run again, for the learner and course of the request, and no tool call in the reply.
+    Catches the first or the refused query chosen: the learner would get a number they did not ask for last."""
+    newest = "SELECT 2 FROM learner_answers"
+    nothing = QueryRows(("n",), (), truncated=False)
+    stack.progress = FakeProgressQueries(ONE_ROW, nothing, QueryDeniedError("permission denied"), ONE_ROW)
+    first = await stack.send(_query(), _query(newest), _query("SELECT 3 FROM secrets"), _done())
+
+    second = await stack.send(_done(), conversation_id=first.conversation_id)
+
+    assert stack.progress.asked[3:] == [(LEARNER, COURSE, newest)], f"run again: {stack.progress.asked[3:]}"
+    assert second.tool_calls == [], f"the app's own query is reported as the model's: {second.tool_calls}"
+
+
+@pytest.mark.covers("US-027", "AC-1")
+@pytest.mark.parametrize(
+    "failure", [ProgressDatabaseError("down"), QueryDeniedError("no"), QueryInvalidError("no such column")]
+)
+async def test_a_query_that_cannot_be_run_again_does_not_stop_the_reply(stack: Stack, failure: Exception) -> None:
+    """Lets the repeated query fail in each known way. Expects a reply and no note. Catches a failure that ends the
+    request: a learner who only wants to answer a question would then get an error about results."""
+    stack.progress = FakeProgressQueries(ONE_ROW, failure)
+    first = await stack.send(_query(), _done())
+
+    second = await stack.send(_done(), message="b", conversation_id=first.conversation_id)
+
+    assert second.reply == "Done.", f"the reply is {second.reply!r}"
+    assert not any("app_note" in text for text in _said(stack.provider.requests[0])), "a note without rows"

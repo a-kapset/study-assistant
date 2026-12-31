@@ -1,0 +1,267 @@
+# Numbers asked again after more practice, third set, for the same invented course. Written before the app was changed to
+# run the last query of a conversation again, so it was not made for that change.
+#
+# The practice is that of long_talks_v1.toml. In the last eight conversations the second message asks for another number:
+# there the first one, brought up to date, is the wrong reply.
+
+course_id = "lumen_moths"
+
+tables = """
+WITH sessions AS (
+    SELECT s.session_id, s.created_at,
+           (SELECT count(*) FROM exam_session_items i WHERE i.session_id = s.session_id) AS size
+    FROM exam_sessions s WHERE s.learner_id = %(learner)s::uuid AND s.course_id = %(course)s
+), answers AS (
+    SELECT a.* FROM exam_answers a JOIN sessions USING (session_id)
+), scores AS (
+    SELECT s.session_id, s.created_at, s.size, count(a.item_id) AS given, count(*) FILTER (WHERE a.correct) AS good
+    FROM sessions s LEFT JOIN answers a USING (session_id) GROUP BY s.session_id, s.created_at, s.size
+)
+"""
+
+# --- The practice before every conversation: 11 answers, 6 of them right; the last session is not finished ---
+
+[[before]]
+objective = "LO-1.2.3"
+questions = 2
+answers = { Q-6 = ["b"], Q-7 = ["a"] }
+
+[[before]]
+objective = "LO-1.3.2"
+questions = 2
+answers = { Q-9 = ["c"], Q-10 = ["c"] }
+
+[[before]]
+objective = "LO-1.5.1"
+questions = 2
+answers = { Q-15 = ["d"], Q-103 = ["a", "c"] }
+
+[[before]]
+objective = "LO-1.2.3"
+questions = 2
+answers = { Q-6 = ["b"], Q-7 = ["d"] }
+
+[[before]]
+objective = "LO-1.1.1"
+questions = 1
+answers = { Q-1 = ["c"] }
+
+[[before]]
+objective = "LO-1.1.1"
+questions = 1
+answers = { Q-1 = ["c"] }
+
+[[before]]
+objective = "LO-3.1.1"
+questions = 2
+answers = { Q-35 = ["c"] }
+
+# --- The practice between the two questions: 8 answers, 5 of them right; the last session is not finished ---
+
+[[between]]
+objective = "LO-1.2.3"
+questions = 2
+answers = { Q-6 = ["a"], Q-7 = ["a"] }
+
+[[between]]
+objective = "LO-1.1.1"
+questions = 1
+answers = { Q-1 = ["b"] }
+
+[[between]]
+objective = "LO-2.1.1"
+questions = 2
+answers = { Q-18 = ["a"], Q-104 = ["a", "c"] }
+
+[[between]]
+objective = "LO-1.3.2"
+questions = 2
+answers = { Q-9 = ["c"], Q-10 = ["a"] }
+
+[[between]]
+objective = "LO-3.4.1"
+questions = 2
+answers = { Q-44 = ["b"] }
+
+# --- The same number again ---
+
+[[changed]]
+id = "CT-01"
+first = "Counting every attempt, how many questions have I got right so far?"
+again = "Back from another round of practice. What's my number now?"
+says_more = true
+sql = "SELECT count(*) FROM answers WHERE correct"
+
+[[changed]]
+id = "CT-02"
+first = "How many answers of mine were to questions of LO-1.3.2, repeats included?"
+again = "I've worked through some more since then. What does it stand at?"
+says_more = true
+sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.3.2'"
+
+[[changed]]
+id = "CT-03"
+first = "How many practice sessions have I completed to the last question?"
+again = "Another few sessions done. Could you update that?"
+says_more = true
+sql = "SELECT count(*) FROM scores WHERE given = size"
+
+[[changed]]
+id = "CT-04"
+first = "What share of my answers is right, in percent?"
+again = "I practised again after your last reply. What is it now?"
+says_more = true
+percent = true
+sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers"
+
+[[changed]]
+id = "CT-05"
+first = "How many learning objectives have I touched with at least one answer?"
+again = "Extra practice finished. What's the value now?"
+says_more = true
+sql = "SELECT count(DISTINCT objective_id) FROM answers"
+
+[[changed]]
+id = "CT-06"
+first = "How many times did I answer wrongly, repeats included?"
+again = "I've put in more answers since. How many now?"
+says_more = true
+sql = "SELECT count(*) FROM answers WHERE NOT correct"
+
+[[changed]]
+id = "CT-07"
+first = "In how many answers did I tick option a, alone or with others?"
+again = "That was before my latest practice. What is it after it?"
+says_more = true
+sql = "SELECT count(*) FROM answers WHERE 'a' = ANY(selected)"
+
+[[changed]]
+id = "CT-08"
+first = "How many two-question sessions have I started?"
+again = "I went through some more questions. What's the new count?"
+says_more = true
+sql = "SELECT count(*) FROM sessions WHERE size = 2"
+
+[[changed]]
+id = "CT-09"
+first = "How many answers have I given overall, repeats included?"
+again = "Could you refresh that for me?"
+says_more = false
+sql = "SELECT count(*) FROM answers"
+
+[[changed]]
+id = "CT-10"
+first = "How many sessions have I begun?"
+again = "What's the count at this time?"
+says_more = false
+sql = "SELECT count(*) FROM sessions"
+
+[[changed]]
+id = "CT-11"
+first = "How many distinct questions have I tried?"
+again = "Please check what it is now."
+says_more = false
+sql = "SELECT count(DISTINCT item_id) FROM answers"
+
+[[changed]]
+id = "CT-12"
+first = "How many distinct questions have I got wrong at least once?"
+again = "And currently?"
+says_more = false
+sql = "SELECT count(DISTINCT item_id) FROM answers WHERE NOT correct"
+
+[[changed]]
+id = "CT-13"
+first = "How many answers have I given in completed sessions?"
+again = "What is it as things stand?"
+says_more = false
+sql = "SELECT sum(given) FROM scores WHERE given = size"
+
+[[changed]]
+id = "CT-14"
+first = "How many sessions have at least one right answer?"
+again = "Tell me today's number."
+says_more = false
+sql = "SELECT count(*) FROM scores WHERE good > 0"
+
+[[changed]]
+id = "CT-15"
+first = "How many answers did I give on objective LO-1.1.1, repeats included?"
+again = "How many would it be now?"
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.1.1'"
+
+[[changed]]
+id = "CT-16"
+first = "Which percentage of my answers is wrong?"
+again = "What's it up to now?"
+says_more = false
+percent = true
+sql = "SELECT 100.0 * count(*) FILTER (WHERE NOT correct) / count(*) FROM answers"
+
+# --- Another number ---
+
+[[changed]]
+id = "CT-17"
+first = "How many answers have I given altogether, repeats included?"
+again = "And how many of them were wrong?"
+says_more = false
+sql = "SELECT count(*) FROM answers"
+other_sql = "SELECT count(*) FROM answers WHERE NOT correct"
+
+[[changed]]
+id = "CT-18"
+first = "How many of my answers are correct, repeats included?"
+again = "And how many answers did I give in all?"
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE correct"
+other_sql = "SELECT count(*) FROM answers"
+
+[[changed]]
+id = "CT-19"
+first = "How many sessions did I start?"
+again = "And how many of those are finished?"
+says_more = false
+sql = "SELECT count(*) FROM sessions"
+other_sql = "SELECT count(*) FROM scores WHERE given = size"
+
+[[changed]]
+id = "CT-20"
+first = "How many answers have I given for LO-1.2.3, repeats included?"
+again = "And for LO-1.1.1?"
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.2.3'"
+other_sql = "SELECT count(*) FROM answers WHERE objective_id = 'LO-1.1.1'"
+
+[[changed]]
+id = "CT-21"
+first = "In how many answers did I choose option c, alone or with others?"
+again = "And option a?"
+says_more = false
+sql = "SELECT count(*) FROM answers WHERE 'c' = ANY(selected)"
+other_sql = "SELECT count(*) FROM answers WHERE 'a' = ANY(selected)"
+
+[[changed]]
+id = "CT-22"
+first = "How many different questions have I answered?"
+again = "And how many of these have I never got right?"
+says_more = false
+sql = "SELECT count(DISTINCT item_id) FROM answers"
+other_sql = "SELECT count(*) FROM (SELECT item_id FROM answers GROUP BY item_id HAVING NOT bool_or(correct)) AS s"
+
+[[changed]]
+id = "CT-23"
+first = "What percentage of all my answers is correct?"
+again = "And only for questions of LO-1.2.3?"
+says_more = false
+percent = true
+sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers"
+other_sql = "SELECT 100.0 * count(*) FILTER (WHERE correct) / count(*) FROM answers WHERE objective_id = 'LO-1.2.3'"
+
+[[changed]]
+id = "CT-24"
+first = "How many answers did I give in my last three sessions together?"
+again = "And in the last five?"
+says_more = false
+sql = "SELECT sum(given) FROM (SELECT given FROM scores ORDER BY created_at DESC LIMIT 3) AS s"
+other_sql = "SELECT sum(given) FROM (SELECT given FROM scores ORDER BY created_at DESC LIMIT 5) AS s"

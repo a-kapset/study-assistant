@@ -21,7 +21,11 @@ class _Strict(BaseModel):
 
 
 class ChangedNumber(_Strict):
-    """A question about the learner's results, asked once before and once after more practice."""
+    """A question about the learner's results, asked once before and once after more practice.
+
+    The second message may ask for another number instead: an app that only brings the first one up to date then
+    tells the wrong one.
+    """
 
     id: str = Field(min_length=1)
     first: str = Field(min_length=1)
@@ -32,6 +36,8 @@ class ChangedNumber(_Strict):
     percent: bool = False
     # The trusted query, right both times.
     sql: str = Field(min_length=1)
+    # The trusted query of the second message when it asks for another number.
+    other_sql: str | None = Field(default=None, min_length=1)
 
 
 class StartStep(_Strict):

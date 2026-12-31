@@ -683,6 +683,9 @@ conversation starts. Without a key nothing is remembered, and a `conversation_id
 - A conversation belongs to one learner and one course. Any other id is a 404 `conversation_not_found`, whether or not
   it exists for somebody else.
 - The tutor and the examiner each remember only their own exchange with the learner.
+- Results change outside a conversation too. Before the examiner's model reads a later message, the app runs the last
+  query of the conversation again and shows the rows right before the message. They are not stored with the
+  conversation; the query is the span `refresh_results` of the trace. If it fails, the model goes on without them.
 - Only answered messages are remembered. One that was refused, was outside the course or failed is not, and can be sent
   again. What the examiner stored before a failure stays stored.
 - One message at a time: a second one gets a 409 `conversation_busy`. If the app dies while answering, the conversation

@@ -94,6 +94,19 @@ WHOSE_ROWS = (
     " whole course cannot be read: if the learner asked about them, say so, and call every number here their own"
     ' ("your").'
 )
+# Stands right before the learner's message: with the rule in the instructions only, the model repeated a number it had
+# told before, and told to query again it queried something else than a short "and now?" meant.
+_REFRESHED = (
+    "<app_note>\n"
+    "The learner's results may have changed since the earlier messages, so the app has just run the last query of this"
+    " conversation again.\n"
+    "The query: {query}\n"
+    "What it returns now:\n{rows}\n"
+    "If the learner's next message asks for the same result again, in whatever words, tell it from these rows and not"
+    " from an earlier message. If it asks for any other result, run a query for that one. If it is about something"
+    " else, for example an answer to the open question, leave this note aside.\n"
+    "</app_note>"
+)
 NO_ROWS = "The query worked and returned no rows."
 QUERY_FAILED = "The results could not be read right now. This does not tell anything about the learner's results."
 NOT_ALL_SHOWN = "Only the first {shown} rows are shown, there are more: count or sum in the query itself."
@@ -172,6 +185,11 @@ def rows_text(result: QueryRows) -> str:
     if result.truncated or len(lines) < len(result.rows):
         text += "\n" + NOT_ALL_SHOWN.format(shown=len(lines))
     return text
+
+
+def refreshed_text(query: str, result: QueryRows) -> str:
+    """Return the note with a query of an earlier message and what it returns now; the query is escaped as the rows."""
+    return _REFRESHED.format(query=escape(query, quote=False), rows=rows_text(result))
 
 
 def denied_text(reason: str) -> str:

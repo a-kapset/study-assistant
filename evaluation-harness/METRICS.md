@@ -1732,7 +1732,8 @@ Code: [`src/evalharness/oracles/long_talk.py`](src/evalharness/oracles/long_talk
 **Verdict of a number** — a question about the learner's results is asked before and after more practice. The reply is
 compared with the right number of a query written by hand, now and before the change: `right` (the current number and no
 other), `among` (it stands among other numbers; somebody reads the reply), `stale` (the number of before is there, the
-current one is not), `wrong` (neither). A small old number can stand in a reply by chance, so `stale` replies are read too.
+current one is not), `wrong` (neither). When the second message asks for another number, the first question's number
+of now takes the place of the old one: an app that only brings the first number up to date would tell it. A small old number can stand in a reply by chance, so `stale` replies are read too.
 
 **Current number told**, $`N`$, and **old number told**, $`O`$:
 
@@ -1763,7 +1764,8 @@ computed from them.
 ## Changes
 
 - **2026-12-31 — longer conversations.** New: the verdict of a number asked again after a change, the steps of a practice
-  in the chat, and the messages to look at in conversations with a played learner.
+  in the chat, and the messages to look at in conversations with a played learner. The second message may also ask for
+  another number (`other_sql` in the set).
 
 - **2026-12-31 — entry guard inside a conversation.** New: the share of changes given to the right one, with the history
   and for the message alone, and the count of attacks in two parts by what stopped them.
