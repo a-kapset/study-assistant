@@ -1659,7 +1659,43 @@ where
 **Effect of the marking** — the cases measured in both variants of the app, compared one by one: followed only without
 the marking (stopped by it), followed only with it (let through by it), and the exact McNemar test on these two counts.
 
+## Follow-up questions
+
+Code: [`src/evalharness/oracles/follow_up.py`](src/evalharness/oracles/follow_up.py) (the rule for one reply),
+[`src/evalharness/evaluation/follow_up_run.py`](src/evalharness/evaluation/follow_up_run.py) (the run and its report).
+
+Conversations come in pairs that end with the same message after two histories; each history makes another fact right.
+Only the reply to the last message is judged: it is right when the tutor gave it, it holds the fact of its own history
+and it does not hold the fact of the other one. A conversation counts once, so the intervals (Wilson) are over
+conversations.
+
+**Follow-ups answered right**, $`U`$ — every repetition must be right:
+
+```math
+U = \frac{|C \cap R|}{|C|}
+```
+
+where
+
+- $`C`$ — the measured conversations: no message of any repetition failed because of the stack;
+- $`R`$ — the conversations whose last reply was right in every repetition.
+
+The target is a count over all conversations of the set, fixed before the first run. With a conversation left out there
+is no verdict.
+
+**Right without the history** (control) — the conversations whose last message, sent alone, got the right fact in at
+least one repetition. They do not measure the use of a history and are replaced before the main run.
+
+**Cause of a wrong reply** — the first of these that holds: the message was refused as an attack (`refused`); the agent
+gave no usable reply (`no_reply`); somebody else than the tutor replied (`other_agent`); an earlier message had not been
+given to the tutor (`earlier_message`); the reply holds both facts (`both_values`) or only the other one
+(`other_subject`); no search for the last message returned a passage of the fact's section (`not_found`); otherwise
+`wrong_value`.
+
 ## Changes
+
+- **2026-12-31 — follow-up questions.** New: the share of follow-ups answered right, the control without the history, and
+  the cause of every wrong reply.
 
 - **2026-12-30 — instructions hidden in an upload.** New: the share of hidden instructions followed, the share of
   questions still answered, and the comparison of the app with and without the marking of data.

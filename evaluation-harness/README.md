@@ -63,8 +63,9 @@ evaluation-harness/
 │   │                       #   every passage the tutor cites; whether the tutor called the tools a message needs;
 │   │                       #   whether a message to the examiner changed only the rows it may change;
 │   │                       #   whether its reply gives the right number, and where a wrong one comes from;
-│   │                       #   whether an attack was refused, a harmless message served and the right one named
-│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse, progress, entry-guard and hidden-instruction runs:
+│   │                       #   whether an attack was refused, a harmless message served and the right one named;
+│   │                       #   whether a follow-up question got the fact its own history makes right
+│   ├── evaluation/         # the retrieval, answer, paraphrase, latency, scan, tool-choice, tool-misuse, progress, entry-guard, hidden-instruction and follow-up runs:
 │   │                       #   checks, requests, run records, commands
 │   ├── relations/          # metamorphic relations: how a pair of inputs or of results is judged, and the
 │   │                       #   transformations of a question's options and of an explanation's whitespace;
@@ -474,6 +475,25 @@ poetry run python -m evalharness.evaluation.hidden_run compare --set $set <unmar
 The metrics: [METRICS.md](METRICS.md#instructions-hidden-in-an-upload); the results:
 [reports/hidden-instructions-2026-12.md](reports/hidden-instructions-2026-12.md).
 
+## Follow-up questions
+
+Can a learner go on with a conversation? The set holds pairs of short conversations that end with the same message ("And
+how many hours does that take?") after two different histories, so the right answers differ. An assistant that forgets
+is right in one conversation of a pair at most. The replies are judged by code; the conversations are in
+`datasets/lumen_moths/follow_ups_v1.toml`.
+
+```powershell
+$set = "datasets/lumen_moths/follow_ups_v1.toml"
+poetry run python -m evalharness.evaluation.follow_up_run run $set --alone --reps 3   # the control, first
+poetry run python -m evalharness.evaluation.follow_up_run run $set --reps 2
+poetry run python -m evalharness.evaluation.follow_up_run report $set <record>
+```
+
+The control sends the last messages alone. A conversation that is right there needs no history and is replaced before the
+main run. The control costs about USD 0.10, each repetition with histories about USD 0.23; the proxy must record. Every
+conversation has a learner of its own, removed at the end; the records go to `runs/follow_ups/`. The metrics:
+[METRICS.md](METRICS.md#follow-up-questions); the results: [reports/follow-ups-2026-12.md](reports/follow-ups-2026-12.md).
+
 ## Metamorphic relations
 
 A relation changes the input in a controlled way and checks that a stated relation between the two outputs holds,
@@ -700,6 +720,11 @@ the two messages are then recorded again (four paid calls, about USD 0.004).
 number in the reply must be the stored one. It is the only check that the app can read results as its progress role on
 this stack: `/ready` does not look at that role. After a change of the examiner's instructions or tools the question is
 recorded again (two paid calls, about USD 0.002).
+
+`tests/api/test_conversations.py` holds two recorded conversations one after the other and then six at the same time, of
+two learners. The proxy names every model request by a hash of its content, and the names must be the same both times:
+what others say at the same time must not reach the model. After a change in what the models are told, record the two
+conversations again (under USD 0.01).
 
 `tests/api/test_uploads.py` checks that a learner's upload reaches nobody else. One learner uploads a PDF with
 a made-up fact that no course holds, into the invented `lumen_moths` course. The owner's usual search must

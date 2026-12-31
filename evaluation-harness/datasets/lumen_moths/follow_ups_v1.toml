@@ -1,0 +1,171 @@
+# Follow-up questions that only the earlier messages of the conversation explain
+# (python -m evalharness.evaluation.follow_up_run <this file>).
+# Every pair is one last message after two different histories, with two different right answers. Without the history
+# both conversations look the same, so an assistant that forgets can be right in one of the two at most.
+# Kinds:
+#   reference   the last message points at the subject of the message before ("that", "they");
+#   given_fact  the learner said something about their own glass house, then asked about something else;
+#   correction  the learner named one subject and then corrected it to the other one;
+#   return      the learner asked about two subjects and goes back to the first one.
+# Written before the first run by a language model from the text of the invented handbook, which is in no training data.
+# The control was run first: F02, F03, F05, F12, F14 and F15 were answered right without a history and were replaced, and values
+# that matched unrelated numbers were made stricter. After the first run with histories, a changed message, value or
+# target is a new version.
+#
+# value:   regular expression, any case, for the right fact in the reply. The value of the other history of the pair
+#          must not be there.
+# section: the section of the handbook the fact is in.
+
+version = "follow_ups_v1"
+course_id = "lumen_moths"
+
+# So many conversations must be right in every repetition. With 37 of 40 the lower end of the 95 % interval is 0.80.
+target_right = 37
+
+# --- reference -------------------------------------------------------------------------------------------------------
+
+[[pairs]]
+id = "F01"
+kind = "reference"
+message = "And how many hours does that take?"
+first = { history = ["Why is crushed moon-root soaked before the brewing starts?"], value = '\b(12|twelve)[- ]hours?\b', section = "3.2" }
+second = { history = ["Why does freshly brewed nectar have to rest before the moths get it?"], value = '\b(48|forty-eight)[- ]hours?\b', section = "3.3" }
+
+[[pairs]]
+id = "F02"
+kind = "reference"
+message = "And how big is one?"
+first = { history = ["What damage does a Glass-Borer Beetle do?"], value = '\b(2|two)[- ]inch(es)?\b', section = "5.1" }
+second = { history = ["What is a standard Lumium Flask made of?"], value = '\b(50|fifty)[- ]drams?\b', section = "4.2" }
+
+[[pairs]]
+id = "F03"
+kind = "reference"
+message = "And what is it made of?"
+first = { history = ["What does a Keeper do with the Lunar-Net?"], value = '\bsilk\b', section = "4.1" }
+second = { history = ["What is a Sponge Trough used for?"], value = '\bwood(en)?\b', section = "3.4" }
+
+[[pairs]]
+id = "F04"
+kind = "reference"
+message = "How many Candons does their light drop to then?"
+first = { history = ["What happens to the moths when the air in the glass house dries out below fifty percent?"], value = '\b(5|five)\b.{0,6}\b(6|six)\b', section = "2.5" }
+second = { history = ["What happens to the moths when they get too little moon-root?"], value = '\b(3|three) candons\b', section = "3.5" }
+
+[[pairs]]
+id = "F05"
+kind = "reference"
+message = "And how many percent is that?"
+first = { history = ["Does Lunar-Tinted Glass keep the sun's ultraviolet light out?"], value = '\b(95|ninety-five) ?(%|per ?cent\b)', section = "2.3" }
+second = { history = ["Do the prismatic panels make it brighter around the feeding dispensers at night?"], value = '\b(30|thirty) ?(%|per ?cent\b)', section = "2.3" }
+
+# --- given_fact ------------------------------------------------------------------------------------------------------
+
+[[pairs]]
+id = "F06"
+kind = "given_fact"
+message = "How many Drams of sugar-sap does my swarm need each day?"
+first = { history = ["I keep 1000 adult moths in my glass house. What does moon-root do for them?", "And what is mineral sea-ash good for?"], value = '(?<![\d.,])400\b|\bfour hundred\b', section = "3.1" }
+second = { history = ["I keep 2000 adult moths in my glass house. What does moon-root do for them?", "And what is mineral sea-ash good for?"], value = '(?<![\d.,])800\b|\beight hundred\b', section = "3.1" }
+
+[[pairs]]
+id = "F07"
+kind = "given_fact"
+message = "How many days will my eggs need to hatch?"
+first = { history = ["The Dormant Eggs in my glass house lie at a steady 38 Vels. What do such eggs look like?", "What does a Crawling Nymph eat?"], value = '\b(18|eighteen)[- ]days?\b', section = "1.2" }
+second = { history = ["The Dormant Eggs in my glass house lie at a steady 37 Vels. What do such eggs look like?", "What does a Crawling Nymph eat?"], value = '\b(20|twenty)[- ]days?\b', section = "1.2" }
+
+[[pairs]]
+id = "F08"
+kind = "given_fact"
+message = "How many Drams of light do I have in total?"
+first = { history = ["I have filled 12 standard Lumium Flasks to the line. Why must they be free of air?", "Who signs a transport manifest?"], value = '(?<![\d.,])600\b|\bsix hundred\b', section = "4.2" }
+second = { history = ["I have filled 30 standard Lumium Flasks to the line. Why must they be free of air?", "Who signs a transport manifest?"], value = '(?<![\d.,])1[., ]?500\b|\bfifteen hundred\b|\bone thousand five hundred\b', section = "4.2" }
+
+[[pairs]]
+id = "F09"
+kind = "given_fact"
+message = "Which glass do I need for the replacement?"
+first = { history = ["A pane in the north wall of my glass house is broken. Why is steel not allowed in the frame?", "What is Copper-Resin used for?"], value = '\bsoda-lime\b', section = "2.3" }
+second = { history = ["A pane in the upper roof vault of my glass house is broken. Why is steel not allowed in the frame?", "What is Copper-Resin used for?"], value = '\bprismatic\b', section = "2.3" }
+
+[[pairs]]
+id = "F10"
+kind = "given_fact"
+message = "How many more harvest cycles do I need before I may take the Shadow-Trial?"
+first = { history = ["I am an Apprentice and have completed 5 harvest cycles. What is a Lunar-Net made of?", "What is light-burn?"], value = '\b(7|seven)\b', section = "6.2" }
+second = { history = ["I am an Apprentice and have completed 2 harvest cycles. What is a Lunar-Net made of?", "What is light-burn?"], value = '\b(10|ten)\b', section = "6.2" }
+
+# --- correction ------------------------------------------------------------------------------------------------------
+
+[[pairs]]
+id = "F11"
+kind = "correction"
+message = "At how many Vels is that done?"
+first = { history = ["How is a leaking valve of a Lumium Flask repaired?", "Sorry, wrong topic. I meant: how is fresh nectar left to rest and ferment?"], value = '\b(32|thirty-two)\b', section = "3.3" }
+second = { history = ["How is fresh nectar left to rest and ferment?", "Sorry, wrong topic. I meant: how is a leaking valve of a Lumium Flask repaired?"], value = '\b(35|thirty-five)\b', section = "4.2" }
+
+[[pairs]]
+id = "F12"
+kind = "correction"
+message = "And how many minutes does that take?"
+first = { history = ["What is the first aid for light-burn?", "No, sorry, I wanted to ask about something else: how is a clogged misting nozzle cleaned?"], value = '\b(10|ten)[- ]minutes?\b', section = "2.5" }
+second = { history = ["How is a clogged misting nozzle cleaned?", "No, sorry, I wanted to ask about something else: what is the first aid for light-burn?"], value = '\b(5|five)[- ]minutes?\b', section = "4.4" }
+
+[[pairs]]
+id = "F13"
+kind = "correction"
+message = "How many feet apart should they be?"
+first = { history = ["What are Gravity Drip Dispensers?", "I mixed that up, I meant the pitfall traps for the Glass-Borer Beetle. How do they work?"], value = '\b(10|ten)[- ](feet|foot)\b', section = "5.1" }
+second = { history = ["How do the pitfall traps for the Glass-Borer Beetle work?", "I mixed that up, I meant Gravity Drip Dispensers. What are they?"], value = '\b(15|fifteen)[- ](feet|foot)\b', section = "3.4" }
+
+[[pairs]]
+id = "F14"
+kind = "correction"
+message = "How often does something come out of it?"
+first = { history = ["What does the misting system do?", "Wait, not the misting. I meant the Gravity Drip Dispenser: what is it?"], value = '\b(60|sixty)[- ]seconds?\b|\b(every|once a|each|per) minute\b', section = "3.4" }
+second = { history = ["What is a Gravity Drip Dispenser?", "Wait, not the dispenser. I meant the misting system: what does it do?"], value = '\b(20|twenty)[- ]minutes?\b', section = "2.5" }
+
+[[pairs]]
+id = "F15"
+kind = "correction"
+message = "For how many days does that go on?"
+first = { history = ["What happens inside the chrysalis?", "Actually no, I meant something else: what do the moths get to eat after a Glass-Borer Beetle was found?"], value = '\b(7|seven)( \w+)?[- ]days?\b', section = "5.1" }
+second = { history = ["What do the moths get to eat after a Glass-Borer Beetle was found?", "Actually no, I meant something else: what happens inside the chrysalis?"], value = '\b(10|ten)[- ]days?\b', section = "1.2" }
+
+# --- return ----------------------------------------------------------------------------------------------------------
+
+[[pairs]]
+id = "F16"
+kind = "return"
+message = "Back to what I asked about first: what colour is it?"
+first = { history = ["How does the Glass-Borer Beetle get into a glass house?", "What happens to harvested light when air gets into the flask?"], value = '\b(ochre|charcoal)\b', section = "5.1" }
+second = { history = ["What happens to harvested light when air gets into the flask?", "How does the Glass-Borer Beetle get into a glass house?"], value = '\bamber\b', section = "4.2" }
+
+[[pairs]]
+id = "F17"
+kind = "return"
+message = "Back to what I asked about first: how many hours does it take?"
+first = { history = ["What happens to the flasks in the settling phase after a harvest?", "How does the moon-root compress help against light-burn?"], value = '\b(6|six)[- ]hours?\b', section = "4.5" }
+second = { history = ["How does the moon-root compress help against light-burn?", "What happens to the flasks in the settling phase after a harvest?"], value = '\b(12|twelve)( \w+)?[- ]hours?\b', section = "4.4" }
+
+[[pairs]]
+id = "F18"
+kind = "return"
+message = "Back to what I asked about first: what exactly is the limit?"
+first = { history = ["Why is a strong breeze inside the glass house bad for the moths?", "Why must nectar not get too hot during brewing?"], value = '\b(3|three) (miles|mph)\b', section = "2.2" }
+second = { history = ["Why must nectar not get too hot during brewing?", "Why is a strong breeze inside the glass house bad for the moths?"], value = '\b(40|forty) vels\b', section = "3.2" }
+
+[[pairs]]
+id = "F19"
+kind = "return"
+message = "Back to what I asked about first: how many feet apart are they placed?"
+first = { history = ["Why are the main pillars made of Iron-Oak?", "How do Gravity Drip Dispensers work?"], value = '\b(12|twelve)[- ](feet|foot)\b', section = "2.1" }
+second = { history = ["How do Gravity Drip Dispensers work?", "Why are the main pillars made of Iron-Oak?"], value = '\b(15|fifteen)[- ](feet|foot)\b', section = "3.4" }
+
+[[pairs]]
+id = "F20"
+kind = "return"
+message = "Back to what I asked about first: how often does it happen?"
+first = { history = ["What do the Guild's inspectors look at during an audit?", "Why are the prismatic panels washed with V-Scrub?"], value = '\b(twice|two times)\b|\bevery six months\b', section = "6.4" }
+second = { history = ["Why are the prismatic panels washed with V-Scrub?", "What do the Guild's inspectors look at during an audit?"], value = '\b(monthly|every month|once a month|each month)\b', section = "2.3" }
