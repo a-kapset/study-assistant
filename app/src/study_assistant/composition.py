@@ -3,12 +3,14 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from importlib.metadata import version
+from typing import Any
 
 import httpx2
 import structlog
 from fastapi import FastAPI
 from langchain_core.decisions import BaseDecisionModel
 from langchain_core.language_models import BaseChatModel
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from opentelemetry import trace
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
@@ -29,6 +31,8 @@ from study_assistant.api.messages import messages_router
 from study_assistant.api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware, add_request_id
 from study_assistant.api.search import search_router
 from study_assistant.api.uploads import uploads_router
+from study_assistant.conversations.repository import PostgresCheckpoints, PostgresConversationStore
+from study_assistant.conversations.service import Conversations, ConversationStore
 from study_assistant.courses.registry import load_courses
 from study_assistant.db import Database, PostgresDatabase
 from study_assistant.embed.base import Embedder
@@ -53,7 +57,7 @@ from study_assistant.retrieval.rerank import RemoteReranker, Reranker
 from study_assistant.retrieval.service import CourseSearch
 from study_assistant.settings import Settings
 from study_assistant.tracing import TRACER_NAME
-from study_assistant.tutor.service import Tutor
+from study_assistant.tutor.service import STORED_TYPES, Tutor
 from study_assistant.uploads.ocr import OcrmypdfReader, PageReader
 from study_assistant.uploads.repository import PostgresUploadStore
 from study_assistant.uploads.service import Uploads, UploadStore
@@ -77,6 +81,8 @@ def build_app(
     glossary_store: GlossaryStore | None = None,
     progress_queries: ProgressQueries | None = None,
     decision_model: BaseDecisionModel | None = None,
+    conversation_store: ConversationStore | None = None,
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
 ) -> FastAPI:
     """Build the app from ``settings``: logging first, then the courses, the database, the models and the routes.
 
@@ -86,9 +92,10 @@ def build_app(
     called by an ingestion or a readiness check, and the model provider by the first question. Tests pass their own
     ``database``, corpus ``store``, ``embedder``, ``search_store``, ``chat_model``, ``reranker``, ``exam_store``,
     ``learner_store``, ``upload_store``, ``glossary_store``, ``progress_queries``, the guard's
-    ``decision_model`` and the OCR ``page_reader``; otherwise the app uses PostgreSQL, the embedding server, the model
-    provider, the rerank server and OCRmyPDF with Tesseract as configured in ``settings``. A given ``chat_model`` plays
-    every role that writes replies: the answers, the tutor and the examiner.
+    ``decision_model``, the ``conversation_store`` with its ``checkpointer`` and the OCR ``page_reader``; otherwise
+    the app uses PostgreSQL, the embedding server, the model provider, the rerank server and OCRmyPDF with Tesseract
+    as configured in ``settings``. A given ``chat_model`` plays every role that writes replies: the answers, the tutor
+    and the examiner.
     The reranker is used only when the settings turn reranking on; otherwise none is made and a given one is unused.
 
     Every request is traced into ``tracer_provider``: the request itself, each database query, each call to the
@@ -142,15 +149,21 @@ def build_app(
     learners = Learners(learner_store if learner_store is not None else PostgresLearnerStore(db))
     exams = ExamService(exam_store if exam_store is not None else PostgresExamStore(db))
     glossary = glossary_store if glossary_store is not None else PostgresGlossaryStore(db)
+    # What the tutor and the examiner remember of a learner's earlier messages.
+    conversations = Conversations(
+        conversation_store if conversation_store is not None else PostgresConversationStore(db),
+        checkpointer if checkpointer is not None else PostgresCheckpoints(db, STORED_TYPES),
+        settings.chat.max_turns,
+    )
     # The tutor searches with the same search too, as one of its tools.
-    tutor = Tutor(courses, tutor_model, search, glossary, guard, settings.chat, settings.search, tracer)
+    tutor = Tutor(courses, tutor_model, search, glossary, guard, settings.chat, settings.search, conversations, tracer)
     # SQL the examiner's model writes runs on connections of its own, as a role that reads the progress views only.
     progress = (
         progress_queries
         if progress_queries is not None
         else PostgresProgressQueries(settings.db, settings.progress_role)
     )
-    examiner = Examiner(courses, examiner_model, exams, progress, guard, settings.chat, tracer)
+    examiner = Examiner(courses, examiner_model, exams, progress, guard, settings.chat, conversations, tracer)
     if page_reader is None:
         page_reader = OcrmypdfReader(settings.uploads.ocr_languages.split("+"), settings.uploads.ocr_page_timeout_s)
     uploads = Uploads(
@@ -200,7 +213,7 @@ def build_app(
     app.include_router(ask_router(courses, answerer, learner_or_none))
     app.include_router(chat_router(courses, tutor, learner_or_none))
     app.include_router(examiner_router(courses, examiner, current_learner))
-    app.include_router(messages_router(courses, guard, tutor, examiner, learner_or_none))
+    app.include_router(messages_router(courses, guard, tutor, examiner, conversations, learner_or_none))
     app.include_router(exams_router(courses, exams, explainer, current_learner))
     app.include_router(uploads_router(courses, uploads, current_learner))
     app.include_router(

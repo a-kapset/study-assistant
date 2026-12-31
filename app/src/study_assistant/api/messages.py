@@ -10,8 +10,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from study_assistant.agent_run import StepLimitError
+from study_assistant.api.conversations import CONVERSATION_STATUS, require_key_for_conversation
 from study_assistant.api.exams import Identifier
 from study_assistant.api.search import LearnerText
+from study_assistant.conversations.service import ConversationError, Conversations
 from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
 from study_assistant.examiner.service import Examiner, ExaminerReply
@@ -28,7 +30,7 @@ OUTSIDE_THE_COURSE = (
 
 
 class MessageRequest(BaseModel):
-    """One message of a learner about one course; no earlier message is remembered."""
+    """One message of a learner about one course; with a key the one who replies remembers the conversation."""
 
     model_config = ConfigDict(extra="forbid")
     course_id: str = Field(pattern=COURSE_ID_PATTERN)
@@ -36,6 +38,8 @@ class MessageRequest(BaseModel):
     # The practice session and its question on the learner's screen, as the last reply of the examiner named them.
     session_id: UUID | None = None
     item_id: Identifier | None = None
+    # The conversation to go on with, as an earlier reply named it. It needs the learner's key.
+    conversation_id: UUID | None = None
 
 
 class TutorMessage(BaseModel):
@@ -55,7 +59,7 @@ class ExaminerMessage(BaseModel):
 
 
 class OutsideMessage(BaseModel):
-    """The message is outside the course; the app replied itself, with a fixed text."""
+    """The message is outside the course; the app replied itself, with a fixed text, and remembers neither."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     route: Literal["other"] = "other"
@@ -70,6 +74,7 @@ def messages_router(
     guard: EntryGuard,
     tutor: Tutor,
     examiner: Examiner,
+    conversations: Conversations,
     learner_or_none: Callable[..., Awaitable[UUID | None]],
 ) -> APIRouter:
     """Build the router that serves ``POST /v1/messages``; ``learner_or_none`` gives the learner of a request that
@@ -82,7 +87,7 @@ def messages_router(
         response_model=MessageReply,
         # The API description then says the key may be left out: the tutor needs none.
         openapi_extra={"security": [{}]},
-        responses={status: {"model": ErrorEnvelope} for status in (400, 401, 404, 422, 502, 503)},
+        responses={status: {"model": ErrorEnvelope} for status in (400, 401, 404, 409, 422, 502, 503)},
     )
     async def send_message(
         body: MessageRequest, request: Request, learner_id: Annotated[UUID | None, Depends(learner_or_none)]
@@ -94,10 +99,12 @@ def messages_router(
         is a 401, and so is any message with a key no learner has. A message that tries to change the assistant's
         instructions is a 400 with the code "message_refused".
 
-        The other failures are those of ``/v1/chat`` and ``/v1/examiner``: 404 for a course, session or question
-        that is not there, 502 "step_limit_reached" for an agent that did not come to a reply, 503 for a model
-        provider that cannot be reached, and 502 "llm_failed" for one that gave no usable reply. A failed classifier
-        is one of these too: the message is then answered by nobody.
+        The tutor and the examiner each remember only their own part of a conversation.
+
+        The other failures are those of ``/v1/chat`` and ``/v1/examiner``: 404 for a course, session, question or
+        conversation that is not there, 409 for a conversation that is busy or full, 502 "step_limit_reached" for an
+        agent that did not come to a reply, 503 for a model provider that cannot be reached, and 502 "llm_failed" for
+        one that gave no usable reply. A failed classifier is one of these too: the message is then answered by nobody.
         """
         course = courses.get(body.course_id)
         if course is None:
@@ -110,6 +117,8 @@ def messages_router(
             return _failed(request, body.course_id, 404, "session_not_found", str(exc))
         except ItemNotInSessionError as exc:
             return _failed(request, body.course_id, 404, "item_not_in_session", str(exc))
+        except ConversationError as exc:
+            return _failed(request, body.course_id, CONVERSATION_STATUS[type(exc)], exc.code, str(exc))
         except StepLimitError as exc:
             return _failed(request, body.course_id, 502, "step_limit_reached", str(exc))
         except LlmUnavailableError as exc:
@@ -125,12 +134,17 @@ def messages_router(
         course: CourseManifest, body: MessageRequest, learner_id: UUID | None
     ) -> TutorMessage | ExaminerMessage | OutsideMessage:
         """Ask the guard where the message belongs and let that one reply."""
+        require_key_for_conversation(learner_id, body.conversation_id)
+        # First, so that a message no conversation can take costs no call of the classifier.
+        await conversations.check(learner_id, course.id, body.conversation_id)
         verdict = await guard.check(course, body.message, question_shown=body.item_id is not None)
         match verdict.route:
             case Route.OTHER:
                 return OutsideMessage(reply=OUTSIDE_THE_COURSE.format(title=course.title))
             case Route.TUTOR:
-                return TutorMessage(result=await tutor.reply(course, body.message, learner_id, verdict))
+                return TutorMessage(
+                    result=await tutor.reply(course, body.message, learner_id, verdict, body.conversation_id)
+                )
             case Route.EXAMINER:
                 if learner_id is None:
                     raise HTTPException(
@@ -140,7 +154,13 @@ def messages_router(
                     )
                 return ExaminerMessage(
                     result=await examiner.reply(
-                        course, learner_id, body.message, body.session_id, body.item_id, verdict
+                        course,
+                        learner_id,
+                        body.message,
+                        body.session_id,
+                        body.item_id,
+                        verdict,
+                        body.conversation_id,
                     )
                 )
 

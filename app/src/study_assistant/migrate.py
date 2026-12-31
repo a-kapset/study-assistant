@@ -1,8 +1,8 @@
 """Database migrations: numbered SQL files applied in order by a one-shot run before the app server starts.
 
-Run as ``python -m study_assistant.migrate`` with the database owner's connection. The run applies every file
-the database has not seen yet, then prepares the role the app server connects as, a read-only role and the role that
-queries written by a language model run as.
+Run as ``python -m study_assistant.migrate`` with the database owner's connection. The run brings the tables of
+the agents' conversations up to date, applies every file the database has not seen yet, then prepares the role
+the app server connects as, a read-only role and the role that queries written by a language model run as.
 The app server itself never changes the schema and never knows the owner's password.
 """
 
@@ -16,8 +16,10 @@ from importlib.resources.abc import Traversable
 
 import psycopg
 import structlog
+from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from psycopg.rows import dict_row
 
 from study_assistant.embed.base import EmbeddingSpace
 from study_assistant.exams.progress_sql import PROGRESS_VIEWS
@@ -120,6 +122,17 @@ def apply_migrations(conn: psycopg.Connection, migrations: Sequence[Migration]) 
     return newly_applied
 
 
+def prepare_checkpoint_tables(db: DbSettings) -> None:
+    """Create or update the tables the agents' conversations are stored in, with the library that uses them.
+
+    The library numbers its own changes in ``checkpoint_migrations``, so a repeated run changes nothing. It runs
+    before the numbered files, which refer to its tables, and on a connection of its own: some of its indexes cannot
+    be made inside a transaction.
+    """
+    with psycopg.connect(_conninfo(db), autocommit=True, row_factory=dict_row) as conn:
+        PostgresSaver(conn).setup()
+
+
 def prepare_embedding_space(conn: psycopg.Connection, space: EmbeddingSpace, dimension: int) -> bool:
     """Register the configured embedding space and create its vector table; return True if it was new.
 
@@ -159,14 +172,15 @@ def prepare_embedding_space(conn: psycopg.Connection, space: EmbeddingSpace, dim
 def prepare_server_role(conn: psycopg.Connection, role: ServerRoleSettings, owner: str) -> None:
     """Create the app server's role, or set its password if it exists, and let it read and write rows only.
 
-    The role may select, insert, update and delete rows of every table, and only read the journal and the registry
-    of embedding spaces; it cannot create, alter or drop anything. Run after the migrations and the embedding space,
-    so tables they added are covered too.
+    The role may select, insert, update and delete rows of every table, and only read the two journals and the
+    registry of embedding spaces; it cannot create, alter or drop anything. Run after the migrations and the
+    embedding space, so tables they added are covered too.
     """
     with conn.transaction():
         name = _login_role(conn, role, owner)
         conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {}").format(name))
         conn.execute(sql.SQL("REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM {}").format(name))
+        conn.execute(sql.SQL("REVOKE INSERT, UPDATE, DELETE ON checkpoint_migrations FROM {}").format(name))
         conn.execute(sql.SQL("REVOKE INSERT, UPDATE, DELETE ON embedding_spaces FROM {}").format(name))
 
 
@@ -212,6 +226,7 @@ def main() -> int:
     space = EmbeddingSpace.from_settings(settings.embedding)
     try:
         migrations = load_migrations(migrations_dir)
+        prepare_checkpoint_tables(settings.db)
         with psycopg.connect(_conninfo(settings.db), autocommit=True) as conn:
             applied = apply_migrations(conn, migrations)
             space_created = prepare_embedding_space(conn, space, settings.embedding.dimension)

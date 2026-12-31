@@ -8,11 +8,13 @@ import structlog
 from langchain.agents.middleware import AgentMiddleware, AgentState, ModelCallLimitMiddleware
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.tools.tool_node import ToolCallRequest
-from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from opentelemetry.trace import Tracer
 from opentelemetry.util.types import AttributeValue
+from pydantic import TypeAdapter
 
 from study_assistant.llm.providers import provider_errors
 from study_assistant.tracing import stage_span
@@ -62,34 +64,61 @@ def call_limit(max_model_calls: int) -> AgentMiddleware[Any, Any, Any]:
 
 
 async def run_agent(
-    agent: CompiledStateGraph[Any, Any, Any, Any], messages: Sequence[AnyMessage], context: object, max_model_calls: int
+    agent: CompiledStateGraph[Any, Any, Any, Any],
+    messages: Sequence[AnyMessage],
+    context: object,
+    max_model_calls: int,
+    conversation: RunnableConfig | None = None,
 ) -> dict[str, Any]:
     """Run the agent on the messages and return its final state.
+
+    ``conversation`` names the history an agent with a checkpointer goes on from; the state then holds the earlier
+    messages too.
 
     ``max_model_calls`` is the limit the agent was built with; reaching it raises ``StepLimitError``. A failed model
     call raises an ``LlmError``.
     """
     try:
         with provider_errors():
-            return await agent.ainvoke({"messages": list(messages)}, context=context)
+            return await agent.ainvoke(
+                {"messages": list(messages)},
+                conversation,
+                context=context,
+                # The state is stored once, at the end: no run is ever taken up again in its middle.
+                durability=None if conversation is None else "exit",
+            )
     except ModelCallLimitExceededError as error:
         raise StepLimitError(max_model_calls) from error
+
+
+def this_turn(messages: Sequence[AnyMessage]) -> Sequence[AnyMessage]:
+    """Return what the agent did for the message it answers now: everything after the learner's last message."""
+    return messages[max(i for i, message in enumerate(messages) if isinstance(message, HumanMessage)) + 1 :]
 
 
 def call_order(messages: Sequence[AnyMessage], call_id: str | None) -> int:
     """Return the place of a tool call among all calls the model has asked for in this request, from 1.
 
+    Calls made for earlier messages of the conversation do not count.
+
     Calls of one step run at the same time and end in any order, so the place is read from the model's messages
     and not counted as calls end.
     """
-    asked = [call["id"] for message in messages if isinstance(message, AIMessage) for call in message.tool_calls]
+    answers = [message for message in this_turn(messages) if isinstance(message, AIMessage)]
+    asked = [call["id"] for message in answers for call in message.tool_calls]
     return asked.index(call_id) + 1
 
 
-def tool_records[R: ToolResult](messages: Sequence[AnyMessage], result_type: type[R]) -> list[ToolRecord[R]]:
-    """Return the records of a run's tool calls in the order the model asked for them."""
-    artifacts = [message.artifact for message in messages if isinstance(message, ToolMessage)]
-    records = [a for a in artifacts if isinstance(a, ToolRecord) and isinstance(a.result, result_type)]
+def tool_records[R: ToolResult](
+    messages: Sequence[AnyMessage], record_type: TypeAdapter[ToolRecord[R]]
+) -> list[ToolRecord[R]]:
+    """Return the records of the tool calls among ``messages``, for one message of the learner in the order the model
+    asked for them.
+
+    A record that was stored with the conversation comes back as a plain dictionary; ``record_type`` makes a record
+    of it again. One that does not fit raises, so a passage shown earlier never gets lost silently.
+    """
+    records = [record_type.validate_python(m.artifact) for m in messages if isinstance(m, ToolMessage)]
     return sorted(records, key=lambda record: record.order)
 
 

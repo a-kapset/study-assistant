@@ -12,9 +12,9 @@ from uuid import UUID
 from langchain.agents.middleware import AgentState
 from langchain.tools import BaseTool, ToolRuntime, tool
 from opentelemetry.util.types import AttributeValue
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
-from study_assistant.agent_run import ToolResult, call_order
+from study_assistant.agent_run import ToolRecord, ToolResult, call_order, this_turn, tool_records
 from study_assistant.answer.prompts import passages_block
 from study_assistant.courses.models import CourseManifest
 from study_assistant.embed.remote import EmbeddingServiceRequestError
@@ -68,6 +68,10 @@ class LookupResult(ToolResult):
         return {"tool.returned_ids": ids if self.term is None else [*ids, self.term.term_id]}
 
 
+# What the record of a tutor's tool call is read back as from a stored conversation.
+LOOKUP_RECORD = TypeAdapter(ToolRecord[LookupResult])
+
+
 def search_tool(search: CourseSearch, k: int, min_score: float) -> BaseTool:
     """Build the tool that searches the course of the request, with ``k`` hits and the lowest score ``min_score``."""
 
@@ -77,8 +81,9 @@ def search_tool(search: CourseSearch, k: int, min_score: float) -> BaseTool:
     ) -> tuple[str, LookupResult]:
         """Search and return the passages as the model reads them, with the same passages by number.
 
-        Every call has its own block of ``k`` numbers by its place in the request, so a number names one passage
-        in the whole request, and the same run always gives the same numbers. Passages ranked by words only
+        Every call has its own block of ``k`` numbers by its place in the request, after the numbers of earlier
+        messages, so a number names one passage in the whole conversation, and the same run always gives the same
+        numbers. Passages ranked by words only
         (the embedding server is down) were never checked against the lowest score and are not shown.
         """
         context = runtime.context
@@ -87,7 +92,11 @@ def search_tool(search: CourseSearch, k: int, min_score: float) -> BaseTool:
             return SEARCH_REDUCED, LookupResult("degraded")
         if not result.hits:
             return NO_PASSAGES, LookupResult(result.status)
-        first = (call_order(runtime.state["messages"], runtime.tool_call_id) - 1) * k + 1
+        messages = runtime.state["messages"]
+        earlier = tool_records(messages[: len(messages) - len(this_turn(messages))], LOOKUP_RECORD)
+        # Read from what was shown and not counted: ``k`` may have been another one then.
+        used = max((number for record in earlier for number in record.result.passages), default=0)
+        first = used + (call_order(messages, runtime.tool_call_id) - 1) * k + 1
         return passages_block(result.hits, first), LookupResult(
             result.status, dict(enumerate(result.hits, start=first))
         )

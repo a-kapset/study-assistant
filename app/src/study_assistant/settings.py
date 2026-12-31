@@ -284,6 +284,9 @@ class ChatSettings(BaseModel):
     # so 2 is the least that lets an agent use a tool. It bounds the cost and the time of a request whose model
     # keeps calling tools.
     max_model_calls: int = Field(default=5, ge=2, le=20)
+    # The most messages of one conversation. Every message sends all the earlier ones to the model again, so the
+    # length bounds what a message can cost; a longer conversation is refused, not cut.
+    max_turns: int = Field(default=20, ge=1, le=100)
 
 
 class GuardSettings(BaseModel):

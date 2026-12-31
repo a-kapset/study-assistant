@@ -17,9 +17,9 @@ from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.tools import BaseTool, ToolRuntime, tool
 from langchain.tools.tool_node import ToolCallRequest
 from opentelemetry.util.types import AttributeValue
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
-from study_assistant.agent_run import ToolReply, ToolResult, call_order
+from study_assistant.agent_run import ToolRecord, ToolReply, ToolResult, call_order
 from study_assistant.courses.models import CourseManifest
 from study_assistant.examiner.prompts import (
     ALREADY_ANSWERED,
@@ -81,6 +81,10 @@ class ExamToolResult(ToolResult):
     def span_attributes(self) -> Mapping[str, AttributeValue]:
         """Return the query as the model wrote it: a refused one shows what was attempted."""
         return {} if self.query is None else {"db.query.text": self.query}
+
+
+# What the record of an examiner's tool call is read back as from a stored conversation.
+EXAM_RECORD = TypeAdapter(ToolRecord[ExamToolResult])
 
 
 @dataclass(frozen=True)

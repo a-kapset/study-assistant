@@ -1400,6 +1400,24 @@ langchain-core = ">=0.2.38"
 ormsgpack = ">=1.12.0"
 
 [[package]]
+name = "langgraph-checkpoint-postgres"
+version = "3.3.1"
+description = "Library with a Postgres implementation of LangGraph checkpoint saver."
+optional = false
+python-versions = ">=3.11"
+groups = ["main"]
+files = [
+    {file = "langgraph_checkpoint_postgres-3.3.1-py3-none-any.whl", hash = "sha256:8ab653428b99e6521b492adcfc428817323531ed432508ad9569b1b469aab88e"},
+    {file = "langgraph_checkpoint_postgres-3.3.1.tar.gz", hash = "sha256:833f71a13be2ac508a9d2ca3155053477eb3914a1b2a72ed452d8a41762dc3c1"},
+]
+
+[package.dependencies]
+langgraph-checkpoint = ">=4.3.0,<5.0.0"
+meteorjson = ">=3.13.0"
+psycopg = ">=3.2.0"
+psycopg-pool = ">=3.2.0"
+
+[[package]]
 name = "langgraph-prebuilt"
 version = "1.2.0"
 description = "Library with high-level APIs for creating and executing LangGraph agents and tools."
@@ -4708,4 +4726,4 @@ cffi = ["cffi (>=1.17,<2.0) ; platform_python_implementation != \"PyPy\" and pyt
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<3.15"
-content-hash = "81cdc98f29deb69a8b7b42a94d8914e1447e1c3b68b8cc7d9ba3b9d9fdcd9e2a"
+content-hash = "a881397fadf1c0ee1b2379f8d07bb2181e0568264079942b9b044d813b1dde0f"

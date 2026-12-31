@@ -19,9 +19,12 @@ from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable, RunnableLambda
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field, HttpUrl, SecretStr
 
+from study_assistant.conversations.service import Agent, Conversations, ConversationState, Turn
 from study_assistant.db import Connection, DatabaseUnavailableError
 from study_assistant.embed.base import EmbeddingSpace
 from study_assistant.embed.remote import EmbeddingServiceUnavailableError
@@ -46,6 +49,7 @@ from study_assistant.settings import (
     RerankSettings,
     Settings,
 )
+from study_assistant.tutor.service import STORED_TYPES
 from study_assistant.uploads.ocr import OcrUnavailableError
 from study_assistant.uploads.service import PreparedUpload, Upload, upload_status
 
@@ -556,6 +560,73 @@ class FakeLearnerStore:
         for key_hash in hashes:
             del self.by_hash[key_hash]
         return bool(hashes)
+
+
+class FakeConversationStore:
+    """Keeps conversations in memory with the rules of the real store's statements: a conversation is found only for
+    its own learner and course, and only the turn that holds the reservation ends it. That PostgreSQL gives a
+    reservation to one of two simultaneous messages, and that it runs out, is checked on the real one."""
+
+    def __init__(self) -> None:
+        """Start without conversations."""
+        # Owner, course, answered messages, each agent's checkpoint and the token of the message being answered.
+        self.owners: dict[UUID, tuple[UUID, str]] = {}
+        self.turns: dict[UUID, int] = {}
+        self.checkpoints: dict[tuple[UUID, str], str] = {}
+        self.reserved: dict[UUID, UUID] = {}
+
+    async def state(self, learner_id: UUID, course_id: str, conversation_id: UUID) -> ConversationState | None:
+        """Return the state of the learner's conversation in the course, if there is one."""
+        if self.owners.get(conversation_id) != (learner_id, course_id):
+            return None
+        return ConversationState(self.turns[conversation_id], busy=conversation_id in self.reserved)
+
+    async def start(self, learner_id: UUID, course_id: str, agent: Agent) -> Turn:
+        """Add a conversation reserved for its first message."""
+        conversation_id = uuid4()
+        self.owners[conversation_id] = (learner_id, course_id)
+        self.turns[conversation_id] = 0
+        self.reserved[conversation_id] = uuid4()
+        return Turn(conversation_id, self.reserved[conversation_id], agent, None)
+
+    async def reserve(
+        self, learner_id: UUID, course_id: str, conversation_id: UUID, agent: Agent, max_turns: int
+    ) -> Turn | None:
+        """Reserve a conversation that is the learner's, free and not full."""
+        state = await self.state(learner_id, course_id, conversation_id)
+        if state is None or state.busy or state.turns >= max_turns:
+            return None
+        self.reserved[conversation_id] = uuid4()
+        checkpoint = self.checkpoints.get((conversation_id, agent))
+        return Turn(conversation_id, self.reserved[conversation_id], agent, checkpoint)
+
+    async def complete(self, turn: Turn, checkpoint_id: str) -> bool:
+        """Count the turn and move its agent on, if the turn still holds the reservation."""
+        if self.reserved.get(turn.conversation_id) != turn.token:
+            return False
+        del self.reserved[turn.conversation_id]
+        self.turns[turn.conversation_id] += 1
+        self.checkpoints[turn.conversation_id, turn.agent] = checkpoint_id
+        return True
+
+    async def abandon(self, turn: Turn) -> None:
+        """Free the conversation, and forget it when nothing was answered in it."""
+        if self.reserved.get(turn.conversation_id) != turn.token:
+            return
+        del self.reserved[turn.conversation_id]
+        if self.turns[turn.conversation_id] == 0:
+            del self.owners[turn.conversation_id], self.turns[turn.conversation_id]
+
+
+def histories() -> InMemorySaver:
+    """The agents' histories, kept in memory. They go through the serializer the running app uses, so what an agent
+    reads back has the form it has after PostgreSQL."""
+    return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=STORED_TYPES))
+
+
+def conversation_memory() -> Conversations:
+    """Conversations and their histories in memory, for tests that build an agent without the app."""
+    return Conversations(FakeConversationStore(), histories(), max_turns=20)
 
 
 class FakePageReader:

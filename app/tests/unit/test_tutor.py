@@ -35,6 +35,7 @@ from .conftest import (
     FakeReranker,
     FakeSearchStore,
     ScriptedProvider,
+    conversation_memory,
     json_reply,
     passing_guard,
     responses_api_reply,
@@ -144,7 +145,17 @@ def _tutor(
     search = CourseSearch(store, embedder or FakeEmbedder(), tracer, strategy="vector", window=10, reranker=reranker)
     chat = ChatSettings(max_model_calls=max_model_calls)
     glossary = glossary or FakeGlossaryStore()
-    return Tutor(COURSES, provider.model(settings), search, glossary, passing_guard(), chat, SEARCH, tracer)
+    return Tutor(
+        COURSES,
+        provider.model(settings),
+        search,
+        glossary,
+        passing_guard(),
+        chat,
+        SEARCH,
+        conversation_memory(),
+        tracer,
+    )
 
 
 def _statuses(reply: ChatReply) -> list[tuple[str, str]]:

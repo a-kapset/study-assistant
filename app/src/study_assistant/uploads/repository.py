@@ -53,7 +53,11 @@ FROM documents d
 _FIND_SAME = _SELECT + "WHERE d.course_id = %s AND d.learner_id = %s AND d.sha256 = %s"
 _LIST = _SELECT + "WHERE d.learner_id = %s ORDER BY d.ingested_at, d.upload_id"
 _GET = _SELECT + "WHERE d.learner_id = %s AND d.upload_id = %s"
-_DELETE = "DELETE FROM documents WHERE learner_id = %s AND upload_id = %s"
+_DELETE = "DELETE FROM documents WHERE learner_id = %s AND upload_id = %s RETURNING course_id"
+
+# A conversation keeps the passages an agent was shown, and a deleted file must not be told on from there. Which
+# conversations showed this file is not recorded, so all of the learner's in the course go.
+_DELETE_CONVERSATIONS = "DELETE FROM conversations WHERE learner_id = %s AND course_id = %s"
 
 
 class PostgresUploadStore:
@@ -158,10 +162,15 @@ class PostgresUploadStore:
         return None if row is None else _upload(row)
 
     async def remove(self, learner_id: UUID, upload_id: UUID) -> bool:
-        """Delete the learner's upload; its chunks and vectors go with it. Return whether the learner had it."""
-        async with self._database.connection() as conn:
+        """Delete the learner's upload with its chunks and vectors, and the learner's conversations in its course, in
+        one transaction. Return whether the learner had it."""
+        async with self._database.connection() as conn, conn.transaction():
             cursor = await conn.execute(_DELETE, (learner_id, upload_id))
-            return cursor.rowcount == 1
+            row = await cursor.fetchone()
+            if row is None:
+                return False
+            await conn.execute(_DELETE_CONVERSATIONS, (learner_id, row[0]))
+            return True
 
 
 def _upload(row: tuple[Any, ...]) -> Upload:

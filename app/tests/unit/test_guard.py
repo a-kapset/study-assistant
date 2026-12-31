@@ -23,9 +23,11 @@ from study_assistant.settings import AskSettings, CoursesSettings, Settings
 from .conftest import (
     ADMIN_KEY,
     PASSAGE,
+    FakeConversationStore,
     FakeDecisionModel,
     FakeSearchStore,
     ScriptedProvider,
+    histories,
     json_reply,
     responses_api_reply,
 )
@@ -76,6 +78,8 @@ class Stack:
             chat_model=build_chat_model(settings.llm.chat, settings, network),
             tracer_provider=tracing,
             exam_store=exams,
+            conversation_store=FakeConversationStore(),
+            checkpointer=histories(),
             learner_store=learners,
             progress_queries=FakeProgressQueries(ONE_ROW),
             decision_model=classifier,

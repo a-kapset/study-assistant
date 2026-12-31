@@ -2,6 +2,7 @@
 is reported. The app's real client library talks to a provider played by a script, so the requests are those the
 provider would see. Whether a real model submits only what the learner decided is not tested here."""
 
+import asyncio
 import random
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -32,6 +33,7 @@ from study_assistant.settings import ChatSettings, Settings
 from .conftest import (
     ScriptedProvider,
     ScriptStep,
+    conversation_memory,
     passing_guard,
     responses_api_reply,
     tool_calls_reply,
@@ -100,6 +102,7 @@ class Stack:
         self.exams = ExamService(store, random.Random(7))
         self.progress = FakeProgressQueries(ONE_ROW)
         self.provider = ScriptedProvider(DONE)
+        self.conversations = conversation_memory()
         self._settings = settings
         self._exporter = InMemorySpanExporter()
         self.tracing = TracerProvider()
@@ -117,6 +120,7 @@ class Stack:
         session_id: UUID | None = None,
         item_id: str | None = None,
         max_model_calls: int = 5,
+        conversation_id: UUID | None = None,
     ) -> ExaminerReply:
         """Send one message of the learner while the model follows ``script``."""
         self.provider = ScriptedProvider(*script)
@@ -127,9 +131,12 @@ class Stack:
             self.progress,
             passing_guard(),
             ChatSettings(max_model_calls=max_model_calls),
+            self.conversations,
             self.tracing.get_tracer("test"),
         )
-        return await examiner.reply(COURSES[COURSE], LEARNER, message, session_id, item_id)
+        return await examiner.reply(
+            COURSES[COURSE], LEARNER, message, session_id, item_id, conversation_id=conversation_id
+        )
 
     def stored(self) -> list[tuple[UUID, str, list[str], bool]]:
         """Return every stored answer as (session, question, options, correct)."""
@@ -551,3 +558,22 @@ async def test_a_run_without_a_reply_is_an_error(stack: Stack) -> None:
 
     with pytest.raises(EmptyAnswerError):
         await stack.send(responses_api_reply([{"type": "output_text", "text": " ", "annotations": []}]))
+
+
+@pytest.mark.covers("US-027", "AC-1")
+async def test_tool_calls_of_a_later_message_run_and_are_reported_alone(stack: Stack) -> None:
+    """Runs a query for each of two messages of one conversation, the second time two in one step.
+
+    Expects the second reply within seconds, with its own two calls. The calls of a step wait for each other; catches
+    a queue that also waits for the calls of the earlier message, which ended in another request: the learner would
+    never get a reply.
+    """
+    query: tuple[str, dict[str, object]] = (QUERY_TOOL, {"query": SQL})
+    # A reply of its own for each message, as from the provider: a history holds a message id only once.
+    done = [responses_api_reply([{"type": "output_text", "text": "Done.", "annotations": []}]) for _ in range(2)]
+    first = await stack.send(tool_calls_reply(query), done[0])
+
+    async with asyncio.timeout(10):
+        second = await stack.send(tool_calls_reply(query, query), done[1], conversation_id=first.conversation_id)
+
+    assert _statuses(second) == [(QUERY_TOOL, "ok")] * 2, f"the second reply reports {_statuses(second)}"

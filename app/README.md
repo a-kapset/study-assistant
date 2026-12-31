@@ -78,6 +78,9 @@ app/
 │   │   ├── terms.py        # the term file (one term per JSON line) and its reader; the form names are compared in
 │   │   └── repository.py   # the glossary table: replace a course's terms, find one by its name or synonym
 │   ├── agent_run.py        # what both agents share: the limit of model calls, typed failures, one record and one span per tool call
+│   ├── conversations/      # what the agents remember of a learner's earlier messages
+│   │   ├── service.py      # one message as a turn: whose conversation, one at a time, kept only when it was answered
+│   │   └── repository.py   # the conversations table, and LangGraph's checkpointer on the app's connection pool
 │   ├── tutor/              # the tutor: an agent that chooses its own tools
 │   │   ├── prompts.py      # its instructions, the descriptions of its tools, the texts of their results
 │   │   ├── tools.py        # course search and term lookup for the course and learner of the request
@@ -113,6 +116,7 @@ app/
 │       ├── ask.py          # POST /v1/ask
 │       ├── chat.py         # POST /v1/chat
 │       ├── examiner.py     # POST /v1/examiner
+│       ├── conversations.py # who may name a conversation; the status of each refusal
 │       ├── messages.py     # POST /v1/messages: the guard decides who replies
 │       ├── auth.py         # the learner behind a request, from its "Authorization: Bearer" key; required or optional
 │       ├── uploads.py      # a learner's uploads: add, list, read, delete
@@ -302,6 +306,10 @@ in the `schema_migrations` journal, so a failing file leaves nothing behind. The
 SHA-256: an applied file must never be edited (the run stops and names it); a change goes into a new file
 with the next number.
 
+Before these files the run lets LangGraph's checkpointer create or update its own tables (`checkpoints`,
+`checkpoint_blobs`, `checkpoint_writes`), which hold what was said in conversations. The library numbers its changes in
+a journal of its own, `checkpoint_migrations`.
+
 Then the run prepares the configured embedding space (`APP_EMBEDDING__*`): it registers the space in
 `embedding_spaces` and creates its vector table `vectors_<space id>`. The table has no vector index: a search
 compares the question with every vector of the course, so its result is exact and does not change with the way
@@ -311,7 +319,7 @@ are never mixed, and the tables of earlier spaces stay.
 
 After that, the run creates three roles or resets their passwords, each starting from no table rights:
 the app's role (`DB_APP_USER`) may select, insert, update and delete rows of every table and only read the
-journal and the space registry; the read-only role (`DB_READER_USER`) may only select; the progress role
+two journals and the space registry; the read-only role (`DB_READER_USER`) may only select; the progress role
 (`DB_PROGRESS_USER`) may only select from the two views below. The app connects as its role, so it cannot create,
 alter or drop anything; only the migration run uses the owner.
 
@@ -323,6 +331,10 @@ key), `bank_items` (a course's questions; one that left the bank is marked `reti
 that hold it stay readable), `exam_sessions` and `exam_session_items` (a learner's session and its questions in
 order) and `exam_answers`, the answer log: one row per answered question of a session, with whether it was correct
 and the objective it tested, fixed when the answer is given. Progress is a sum over that log.
+
+`conversations` holds whose a conversation is, how many messages were answered in it, and for each agent the last
+checkpoint that ends with a reply. The checkpointer's tables refer to it, so deleting a learner deletes everything that
+was said.
 
 Two views, `learner_answers` and `learner_sessions`, show the results of one learner in one course, never a
 question's key. The learner and the course are settings of the connection (`app.learner_id`, `app.course_id`);
@@ -582,14 +594,15 @@ curl.exe -X POST -H "Content-Type: application/json" --data-binary "@ask.json" h
 ## Chat
 
 `POST /v1/chat` with `course_id` and `message` returns the reply of a tutor, an agent that decides itself whether to
-use its tools. It answers one message and remembers no earlier one:
+use its tools. With a learner's key it remembers the conversation (see "Conversations"):
 
 ```json
 {"reply": "...", "citations": [{"chunk_id": "...", "section_id": "1.2", "source_file": "rules.pdf",
                                 "page_start": 3, "page_end": 4, "origin": "course"}],
  "invalid_citations": 0,
  "terms": [{"term_id": "...", "term": "...", "definition": "...", "source_file": "glossary.jsonl"}],
- "tool_calls": [{"tool": "search_course_materials", "status": "ok"}]}
+ "tool_calls": [{"tool": "search_course_materials", "status": "ok"}],
+ "conversation_id": null}
 ```
 
 | Tool | What it does |
@@ -604,8 +617,8 @@ Every call has a status: `ok`, `empty` (it worked and found nothing), `degraded`
 `error` (it failed or was called wrongly). The model is told which of them happened, and a failed tool does not fail
 the request. Passages found while the embedding server is down are not shown to the model, as in "Ask".
 
-Passages are numbered across the whole request, by the order in which the model asked for the searches, and the reply
-cites these numbers. A number no tool call returned is left out and counted in `invalid_citations`. `terms` holds the
+Passages are numbered across the whole conversation, by the order in which the model asked for the searches, and the
+reply cites these numbers; it may cite a passage found for an earlier message. A number no tool call returned is left out and counted in `invalid_citations`. `terms` holds the
 glossary entries that were looked up, word for word.
 
 The tutor's model is set in `APP_LLM__CHAT`. `APP_CHAT__MAX_MODEL_CALLS` limits the model calls of one message; a
@@ -616,12 +629,13 @@ in "Ask". A message costs at least one paid call, and one more for every round o
 
 `POST /v1/examiner` lets a learner practise and ask about their own results in plain words. It needs the learner's
 key, as every practice endpoint. The body holds `course_id` and `message` and, to go on with a practice, the
-`session_id` and the question's `item_id` from the last reply; the examiner remembers no earlier message:
+`session_id` and the question's `item_id` from the last reply. It remembers the conversation (see "Conversations"):
 
 ```json
 {"reply": "...", "session_id": "0b6c...",
  "question": {"item_id": "...", "stem": "...", "options": [{"id": "a", "text": "..."}], "select": 1},
- "tool_calls": [{"tool": "start_session", "status": "ok"}]}
+ "tool_calls": [{"tool": "start_session", "status": "ok"}],
+ "conversation_id": "5d0e..."}
 ```
 
 `question` is the question that waits for an answer, as it is stored, without its key. The client shows it under the
@@ -659,10 +673,38 @@ those of "Chat". An answer stored before a failure stays stored, and sending the
 curl.exe -s -X POST -H $auth -H "Content-Type: application/json" --data-binary "@examiner.json" http://127.0.0.1:8000/v1/examiner
 ```
 
+## Conversations
+
+A reply to a message with a learner's key names a `conversation_id`. Sent with the next message to `/v1/chat`,
+`/v1/examiner` or `/v1/messages`, it lets the assistant answer with the earlier messages in view. Without it a new
+conversation starts. Without a key nothing is remembered, and a `conversation_id` is a 401.
+
+- A conversation belongs to one learner and one course. Any other id is a 404 `conversation_not_found`, whether or not
+  it exists for somebody else.
+- The tutor and the examiner each remember only their own exchange with the learner.
+- Only answered messages are remembered. One that was refused, was outside the course or failed is not, and can be sent
+  again. What the examiner stored before a failure stays stored.
+- One message at a time: a second one gets a 409 `conversation_busy`. If the app dies while answering, the conversation
+  opens again after five minutes.
+- After `APP_CHAT__MAX_TURNS` answered messages a conversation is a 409 `conversation_full`. Earlier messages are never
+  left out silently.
+- Deleting a learner deletes the learner's conversations. Deleting an upload deletes the owner's conversations in that
+  course, since they may hold passages of the file.
+
+The classifier of the next section reads the new message alone, without the earlier ones, so a short follow-up may be
+sent to the wrong agent.
+
+```powershell
+# $auth is the header of "Practice exams"; put the conversation_id of the last reply into the next message.
+'{"course_id": "lumen_moths", "message": "And how is it measured?", "conversation_id": "5d0e..."}' | Set-Content chat.json
+curl.exe -s -X POST -H $auth -H "Content-Type: application/json" --data-binary "@chat.json" http://127.0.0.1:8000/v1/chat
+```
+
 ## Messages and the entry guard
 
 `POST /v1/messages` takes any message about a course, and the app decides who replies. The body is that of the
-examiner (`course_id`, `message`, and the `session_id` and `item_id` of a question on the learner's screen):
+examiner (`course_id`, `message`, the `conversation_id`, and the `session_id` and `item_id` of a question on the
+learner's screen):
 
 | `route` | Who replied | The rest of the reply |
 |---|---|---|
@@ -752,12 +794,12 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
 | `GET` | `/v1/courses/{course_id}` | One course, its stored `corpus` counts (documents, sections, learning objectives, chunks), the configured `embedding_space` and the number of the course's `vectors` in it (0 after a change of model until the next ingestion); 404 for a course not served |
 | `POST` | `/v1/search` | The passages of a course closest to a question: `status` (`ok` / `empty` / `degraded`) and `degraded_reason`, `hits` with score, rank and `origin` (`course` / `upload`), with a learner's key also from that learner's uploads (401 for a key of no learner), the `strategy`, `reranked`, `k`, `min_score` and `embedding_space` used; 404 for a course not served, 409 for a course not fully embedded, 502 when the embedding or rerank server answers with an error (see "Search") |
 | `POST` | `/v1/ask` | An answer to a question about a course: `answer`, `abstain_reason`, `citations` (passage, section, file, pages, `origin`), `invalid_citations`; with a learner's key also from that learner's uploads (401 for a key of no learner); grounded on the course's passages or not by `APP_ASK__MODE`; 404 for a course not served, 409 / 502 when the search cannot run, 502 / 503 when the model provider fails (see "Ask") |
-| `POST` | `/v1/chat` | The tutor's reply to one message about a course: `reply`, `citations`, `invalid_citations`, `terms`, `tool_calls` (tool and status); with a learner's key its search also covers that learner's uploads (401 for a key of no learner); 404 for a course not served, 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Chat") |
-| `POST` | `/v1/examiner` | The examiner's reply to one message about practice or the learner's own results (`Authorization: Bearer <key>`, otherwise 401): `reply`, `session_id`, the open `question` without its key, `tool_calls` (tool and status); 404 for a course not served, `session_not_found`, `item_not_in_session`; 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Examiner") |
-| `POST` | `/v1/messages` | The reply to any message about a course, with the `route` the classifier chose: `tutor`, `examiner` (needs a learner's key) or `other`; 400 `message_refused` for an attack on the instructions |
+| `POST` | `/v1/chat` | The tutor's reply to one message about a course: `reply`, `citations`, `invalid_citations`, `terms`, `tool_calls` (tool and status), `conversation_id`; with a learner's key its search also covers that learner's uploads (401 for a key of no learner); 404 for a course not served, 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Chat") |
+| `POST` | `/v1/examiner` | The examiner's reply to one message about practice or the learner's own results (`Authorization: Bearer <key>`, otherwise 401): `reply`, `session_id`, the open `question` without its key, `tool_calls` (tool and status), `conversation_id`; 404 for a course not served, `session_not_found`, `item_not_in_session`; 502 `step_limit_reached`, 502 / 503 when the model provider fails (see "Examiner") |
+| `POST` | `/v1/messages` | The reply to any message about a course, with the `route` the classifier chose: `tutor`, `examiner` (needs a learner's key) or `other`; 400 `message_refused` for an attack on the instructions. As `/v1/chat` and `/v1/examiner` it takes a `conversation_id`: 409 `conversation_busy` / `conversation_full`, 404 `conversation_not_found` (see "Conversations") |
 | `POST` | `/v1/admin/courses/{course_id}/ingest` | Ingest a course (needs the `X-Admin-Key` header, otherwise 401): per-file outcome, removed files, stored counts, embedding space and vector count, and `question_bank_items`, the questions its bank now offers, and `glossary_terms`, its stored terms; 422 `question_bank_invalid` or `glossary_invalid` for a file that cannot be used, with nothing written |
 | `POST` | `/v1/admin/learners` | Register a learner (needs the `X-Admin-Key` header): `learner_id` and the `api_key` its requests carry, shown only here |
-| `DELETE` | `/v1/admin/learners/{learner_id}` | Remove a learner with every session and answer it has (needs the `X-Admin-Key` header): 204; its key opens nothing afterwards; 404 for a learner that does not exist |
+| `DELETE` | `/v1/admin/learners/{learner_id}` | Remove a learner with every session, answer and conversation it has (needs the `X-Admin-Key` header): 204; its key opens nothing afterwards; 404 for a learner that does not exist |
 | `POST` | `/v1/exams/sessions` | Start a practice session of the learner (`Authorization: Bearer <key>`, otherwise 401) on a course or one learning objective: 201 with `session_id`, `question_count`; 404 for a course not served, 409 `question_bank_empty`, 422 `unknown_objective` |
 | `GET` | `/v1/exams/sessions/{session_id}/next` | The first question without an answer, without its key, or `finished`; 404 `session_not_found` |
 | `POST` | `/v1/exams/sessions/{session_id}/answers` | Answer one question: `correct` and `keys`; the same answer again changes nothing; 409 `already_answered`, 422 `unknown_option`, 404 `item_not_in_session` / `session_not_found` |
@@ -766,7 +808,7 @@ curl.exe -s -X POST -H "Authorization: Bearer $($learner.api_key)" -F "file=@not
 | `POST` | `/v1/courses/{course_id}/uploads` | Add a PDF as the learner's own material in the course (multipart field `file`, `Authorization: Bearer <key>`): 201 with `upload_id`, `status` (`ready` / `partial`), `page_count`, `pages_without_text`, `ocr_pages`, `ocr_engine`, `chunks`; 200 for the same bytes again; 413 / 422 / 409 with a code for a refused file, 503 `ocr_unavailable` (see "Uploads") |
 | `GET` | `/v1/uploads` | The learner's uploads in every course, oldest first |
 | `GET` | `/v1/uploads/{upload_id}` | One upload of the learner; 404 for an unknown id and for another learner's upload alike |
-| `DELETE` | `/v1/uploads/{upload_id}` | Delete one upload of the learner with its passages: 204; 404 as above |
+| `DELETE` | `/v1/uploads/{upload_id}` | Delete one upload of the learner with its passages, and the learner's conversations in its course: 204; 404 as above |
 | `GET` | `/v1/progress?course_id=...` | The learner's answers per learning objective over all sessions (see "Practice exams"); 404 for a course not served |
 
 

@@ -15,7 +15,16 @@ from study_assistant.examiner.tools import QUERY_TOOL, START_TOOL, SUBMIT_TOOL
 from study_assistant.llm.providers import build_chat_model
 from study_assistant.settings import CoursesSettings, LlmSettings, Settings
 
-from .conftest import ADMIN_KEY, FakeDecisionModel, ScriptedProvider, ScriptStep, responses_api_reply, tool_calls_reply
+from .conftest import (
+    ADMIN_KEY,
+    FakeConversationStore,
+    FakeDecisionModel,
+    ScriptedProvider,
+    ScriptStep,
+    histories,
+    responses_api_reply,
+    tool_calls_reply,
+)
 from .test_chat import DownProvider
 from .test_examiner import BANK, DONE, ONE_ROW, SQL, FakeProgressQueries
 
@@ -48,6 +57,7 @@ class Stack:
         self.learners = learners
         self.progress = FakeProgressQueries(ONE_ROW)
         self.provider = ScriptedProvider(DONE)
+        self.conversations = FakeConversationStore()
         courses = CoursesSettings(manifest_dir=REPO_COURSES, source_dir=REPO_COURSES, enabled=("demo",))
         network = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: self.provider.handle(request)))
         app = build_app(
@@ -57,6 +67,8 @@ class Stack:
             chat_model=build_chat_model(settings.llm.examiner, settings, network),
             decision_model=FakeDecisionModel(),
             exam_store=exams,
+            conversation_store=self.conversations,
+            checkpointer=histories(),
             learner_store=learners,
             progress_queries=self.progress,
         )
@@ -110,6 +122,7 @@ def test_practice_goes_on_with_what_each_reply_returns(stack: Stack) -> None:
 
     assert started.status_code == 200, f"expected 200, got {started.status_code}: {started.text}"
     (session_id,) = stack.exams.sessions
+    (conversation_id,) = stack.conversations.owners
     first = BANK[0]
     expected: dict[str, object] = {
         "reply": "Done.",
@@ -121,6 +134,7 @@ def test_practice_goes_on_with_what_each_reply_returns(stack: Stack) -> None:
             "select": 1,
         },
         "tool_calls": [{"tool": START_TOOL, "status": "ok"}],
+        "conversation_id": str(conversation_id),
     }
     assert started.json() == expected, f"unexpected reply: {started.json()}"
 
@@ -241,6 +255,8 @@ def test_the_examiner_uses_the_model_of_its_own_role(
             configured,
             fake_db,
             embedder=fake_embedder,
+            conversation_store=FakeConversationStore(),
+            checkpointer=histories(),
             learner_store=fake_learner_store,
             decision_model=FakeDecisionModel(),
         )

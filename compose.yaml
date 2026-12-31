@@ -176,6 +176,8 @@ services:
       APP_ASK__MODE: ${APP_ASK__MODE:?set APP_ASK__MODE in .env, see .env.example}
       # The most model calls one message to the tutor or the examiner may take.
       APP_CHAT__MAX_MODEL_CALLS: ${APP_CHAT__MAX_MODEL_CALLS:?set APP_CHAT__MAX_MODEL_CALLS in .env, see .env.example}
+      # The most messages of one conversation.
+      APP_CHAT__MAX_TURNS: ${APP_CHAT__MAX_TURNS:?set APP_CHAT__MAX_TURNS in .env, see .env.example}
       # From which probability of an attack a message is refused.
       APP_GUARD__INJECTION_THRESHOLD: ${APP_GUARD__INJECTION_THRESHOLD:?set APP_GUARD__INJECTION_THRESHOLD in .env, see .env.example}
       # The limits of one file a learner uploads.

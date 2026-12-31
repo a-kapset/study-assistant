@@ -10,7 +10,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from study_assistant.agent_run import StepLimitError
+from study_assistant.api.conversations import CONVERSATION_STATUS, require_key_for_conversation
 from study_assistant.api.search import LearnerText
+from study_assistant.conversations.service import ConversationError
 from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
 from study_assistant.guard.service import MessageRefusedError
@@ -19,11 +21,13 @@ from study_assistant.tutor.service import ChatReply, Tutor
 
 
 class ChatRequest(BaseModel):
-    """One message of a learner about one course; the tutor remembers no earlier message."""
+    """One message of a learner about one course; with a key the tutor remembers the conversation."""
 
     model_config = ConfigDict(extra="forbid")
     course_id: str = Field(pattern=COURSE_ID_PATTERN)
     message: LearnerText
+    # The conversation to go on with, as an earlier reply named it. It needs the learner's key.
+    conversation_id: UUID | None = None
 
 
 def chat_router(
@@ -46,6 +50,7 @@ def chat_router(
             400: {"model": ErrorEnvelope},
             401: {"model": ErrorEnvelope},
             404: {"model": ErrorEnvelope},
+            409: {"model": ErrorEnvelope},
             422: {"model": ErrorEnvelope},
             502: {"model": ErrorEnvelope},
             503: {"model": ErrorEnvelope},
@@ -59,6 +64,10 @@ def chat_router(
         With a learner's key the tutor's search covers that learner's uploads in the course too. A key no learner
         has is a 401 and a course this app does not serve a 404; nothing is called then.
 
+        A conversation the learner does not have in this course is a 404 "conversation_not_found". One that is answering
+        another message is a 409 "conversation_busy" and one at its limit of messages a 409 "conversation_full".
+        Neither this message nor one that failed is remembered.
+
         A message that tries to change the assistant's instructions is a 400 with the code "message_refused"; the
         tutor is not called then.
 
@@ -70,8 +79,11 @@ def chat_router(
         course = courses.get(body.course_id)
         if course is None:
             raise HTTPException(status_code=404, detail=f"No course '{body.course_id}' is served by this app")
+        require_key_for_conversation(learner_id, body.conversation_id)
         try:
-            reply = await tutor.reply(course, body.message, learner_id)
+            reply = await tutor.reply(course, body.message, learner_id, conversation_id=body.conversation_id)
+        except ConversationError as exc:
+            return _failed(request, body.course_id, CONVERSATION_STATUS[type(exc)], exc.code, str(exc))
         except StepLimitError as exc:
             return _failed(request, body.course_id, 502, "step_limit_reached", str(exc))
         except MessageRefusedError as exc:

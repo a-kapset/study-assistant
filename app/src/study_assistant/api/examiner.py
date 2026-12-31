@@ -10,8 +10,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from study_assistant.agent_run import StepLimitError
+from study_assistant.api.conversations import CONVERSATION_STATUS
 from study_assistant.api.exams import Identifier
 from study_assistant.api.search import LearnerText
+from study_assistant.conversations.service import ConversationError
 from study_assistant.courses.models import COURSE_ID_PATTERN, CourseManifest
 from study_assistant.errors import ErrorBody, ErrorEnvelope, error_response
 from study_assistant.examiner.service import Examiner, ExaminerReply
@@ -21,7 +23,7 @@ from study_assistant.llm.providers import LlmError, LlmUnavailableError
 
 
 class ExaminerRequest(BaseModel):
-    """One message of a learner about practice in one course; the examiner remembers no earlier message."""
+    """One message of a learner about practice in one course; the examiner remembers the conversation."""
 
     model_config = ConfigDict(extra="forbid")
     course_id: str = Field(pattern=COURSE_ID_PATTERN)
@@ -31,6 +33,8 @@ class ExaminerRequest(BaseModel):
     # The question of that session the message is about, as the last reply showed it. An answer is stored for this
     # question only, so a message sent twice cannot answer the question after it.
     item_id: Identifier | None = None
+    # The conversation to go on with, as an earlier reply named it. Without it a new one starts.
+    conversation_id: UUID | None = None
 
 
 def examiner_router(
@@ -44,7 +48,7 @@ def examiner_router(
         "/v1/examiner",
         response_model=ExaminerReply,
         # 400: a body that cannot be read as JSON at all, e.g. bytes in another encoding.
-        responses={status: {"model": ErrorEnvelope} for status in (400, 401, 404, 422, 502, 503)},
+        responses={status: {"model": ErrorEnvelope} for status in (400, 401, 404, 409, 422, 502, 503)},
     )
     async def examine(
         body: ExaminerRequest, request: Request, learner_id: Annotated[UUID, Depends(current_learner)]
@@ -53,6 +57,10 @@ def examiner_router(
 
         A course this app does not serve, a session the learner does not have in the course and a question the
         session does not hold are a 404; no model is called then.
+
+        A conversation the learner does not have in this course is a 404 "conversation_not_found". One that is answering
+        another message is a 409 "conversation_busy" and one at its limit of messages a 409 "conversation_full".
+        Neither this message nor one that failed is remembered.
 
         A message that tries to change the assistant's instructions is a 400 with the code "message_refused"; the
         examiner is not called then.
@@ -67,11 +75,20 @@ def examiner_router(
         if course is None:
             raise HTTPException(status_code=404, detail=f"No course '{body.course_id}' is served by this app")
         try:
-            reply = await examiner.reply(course, learner_id, body.message, body.session_id, body.item_id)
+            reply = await examiner.reply(
+                course,
+                learner_id,
+                body.message,
+                body.session_id,
+                body.item_id,
+                conversation_id=body.conversation_id,
+            )
         except SessionNotFoundError as exc:
             return _failed(request, body.course_id, 404, "session_not_found", str(exc))
         except ItemNotInSessionError as exc:
             return _failed(request, body.course_id, 404, "item_not_in_session", str(exc))
+        except ConversationError as exc:
+            return _failed(request, body.course_id, CONVERSATION_STATUS[type(exc)], exc.code, str(exc))
         except StepLimitError as exc:
             return _failed(request, body.course_id, 502, "step_limit_reached", str(exc))
         except MessageRefusedError as exc:

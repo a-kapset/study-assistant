@@ -16,6 +16,7 @@ import pytest
 from opentelemetry.trace import NoOpTracerProvider
 from psycopg import sql
 
+from study_assistant.conversations.repository import PostgresConversationStore
 from study_assistant.courses.models import CourseManifest
 from study_assistant.courses.registry import load_course
 from study_assistant.db import PostgresDatabase
@@ -338,6 +339,35 @@ async def test_deleting_a_learner_removes_the_learners_uploads(
         left = conn.execute("SELECT count(*) FROM documents WHERE learner_id IS NOT NULL").fetchone()
     assert left == (0,), f"{left} uploads are left after their learner was deleted"
     assert _vector_rows(postgres, embedder) == vectors, "the uploads of a deleted learner left vectors behind"
+
+
+@pytest.mark.covers("US-027", "AC-10")
+@pytest.mark.covers("US-023", "AC-6")
+async def test_deleting_an_upload_deletes_the_owners_conversations_in_its_course(stores: Stores) -> None:
+    """The owner of an upload talks about its course and about another one, and a stranger about the same course.
+    The stranger first tries to delete the upload, then the owner does.
+
+    Expects only the owner's conversation in that course to be gone, and only after the owner's request. Catches
+    passages of a deleted file that live on in a history and are told on from there, and a deletion that takes
+    conversations it should not.
+    """
+    upload = await _upload(stores, stores.owner)
+    talks = PostgresConversationStore(stores.database)
+    kept = {
+        "the owner's here": (stores.owner, "demo"),
+        "the owner's elsewhere": (stores.owner, "hill_board"),
+        "the stranger's here": (stores.stranger, "demo"),
+    }
+    ids = {name: (await talks.start(*whose, "tutor")).conversation_id for name, whose in kept.items()}
+
+    async def left() -> set[str]:
+        """Return the names of the conversations that are still there."""
+        return {name for name, whose in kept.items() if await talks.state(*whose, ids[name]) is not None}
+
+    assert not await stores.uploads.remove(stores.stranger, upload.upload_id), "a stranger deleted the upload"
+    assert await left() == set(kept), f"a refused deletion left only {await left()}"
+    await stores.uploads.remove(stores.owner, upload.upload_id)
+    assert await left() == set(kept) - {"the owner's here"}, f"after the deletion there is {await left()}"
 
 
 async def test_an_upload_into_a_course_never_ingested_is_refused_and_stores_nothing(

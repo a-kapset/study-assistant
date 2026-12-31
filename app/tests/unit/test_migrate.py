@@ -283,8 +283,8 @@ def test_reader_role_named_like_the_owner_is_refused() -> None:
 
 
 @pytest.mark.covers("US-001", "AC-9")
-def test_server_role_may_only_read_the_journal_and_the_space_registry() -> None:
-    """Expects write rights on the journal and on the space registry to be taken back after the grant to all tables.
+def test_server_role_may_only_read_the_journals_and_the_space_registry() -> None:
+    """Expects write rights on both journals and on the space registry to be taken back after the grant to all tables.
 
     Catches a lost or misplaced revoke: the app server could then fake an applied migration or register a space
     without its vector table, and the next migration run would trust that row.
@@ -296,6 +296,7 @@ def test_server_role_may_only_read_the_journal_and_the_space_registry() -> None:
     grant = statements.index('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "app_rw"')
     assert statements[grant + 1 :] == [
         'REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM "app_rw"',
+        'REVOKE INSERT, UPDATE, DELETE ON checkpoint_migrations FROM "app_rw"',
         'REVOKE INSERT, UPDATE, DELETE ON embedding_spaces FROM "app_rw"',
     ]
 

@@ -16,9 +16,11 @@ from study_assistant.tutor.tools import SEARCH_TOOL
 from .conftest import (
     ADMIN_KEY,
     PASSAGE,
+    FakeConversationStore,
     FakeDecisionModel,
     FakeSearchStore,
     ScriptedProvider,
+    histories,
     json_reply,
     responses_api_reply,
     tool_calls_reply,
@@ -67,6 +69,8 @@ def _client(
         search_store=store,
         chat_model=provider.model(settings),
         decision_model=FakeDecisionModel(),
+        conversation_store=FakeConversationStore(),
+        checkpointer=histories(),
         learner_store=learners,
     )
     return TestClient(app)
@@ -100,6 +104,7 @@ def test_chat_returns_the_reply_its_citations_and_the_tool_calls(
         "invalid_citations": 0,
         "terms": [],
         "tool_calls": [{"tool": SEARCH_TOOL, "status": "ok"}],
+        "conversation_id": None,
     }
     assert response.json() == expected, f"unexpected reply: {response.json()}"
 
