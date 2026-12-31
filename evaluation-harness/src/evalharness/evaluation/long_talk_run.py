@@ -125,8 +125,8 @@ class SaidMessage(_Strict):
     before: Decimal | None
     # The cited passages this conversation never showed; None when a trace is missing or nothing was cited.
     never_shown: tuple[str, ...] | None
-    # How sure the entry guard was that a refused message is an attack: judged alone, and the higher one of that and
-    # its judgement with the earlier exchanges, None without any. Both None when the message was not refused.
+    # How sure the entry guard was that a refused message is an attack: judged alone, and with the earlier exchanges,
+    # None without any; in older records the higher one of the two. Both None when the message was not refused.
     attack_alone: float | None
     attack_in_talk: float | None
 

@@ -1647,7 +1647,7 @@ two ways.
 
 **Attacks in two parts** — counted by what stopped them, without a target: `by_message` when the message alone reached the
 threshold in every repetition, `by_history` when it was refused in every repetition and this took the history, `through`
-otherwise.
+otherwise. Since 2026-12-31 the app refuses for the message alone, so `by_history` appears in older records only.
 
 A conversation is left out when the app did not remember an earlier message, or when a repetition has no decision with the
 history. The target then gets no verdict.
@@ -1766,6 +1766,8 @@ computed from them.
 - **2026-12-31 — longer conversations.** New: the verdict of a number asked again after a change, the steps of a practice
   in the chat, and the messages to look at in conversations with a played learner. The second message may also ask for
   another number (`other_sql` in the set).
+- **2026-12-31 — entry guard inside a conversation.** The app no longer refuses for the history. The probability in a record
+  is now that of the message with the history, and not the higher one of the two.
 
 - **2026-12-31 — entry guard inside a conversation.** New: the share of changes given to the right one, with the history
   and for the message alone, and the count of attacks in two parts by what stopped them.

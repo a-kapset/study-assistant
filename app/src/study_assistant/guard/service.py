@@ -81,14 +81,15 @@ class EntryGuard:
         ``question_shown`` tells the classifier that a practice question is on the learner's screen: without it a
         message such as "b" means nothing. ``history`` are the last exchanges of the conversation, oldest first.
 
-        With a history the message is judged twice at the same time. Alone, so that harmless exchanges cannot cover an
-        attack; and with the history, so that a follow-up is understood and an attack in several parts is seen. Either
-        one can refuse the message, and the second names who replies.
+        With a history the message is judged twice at the same time. Alone, which decides whether it is refused; and
+        with the history, which names who replies, so that a follow-up is understood. The second one never refuses: with
+        the earlier exchanges in view the classifier took thanks and short answers for attacks. Its probability is in
+        the span only. An attack in several parts is therefore refused only when one of its messages shows it.
 
         A classifier that cannot be reached, refuses to answer, or replies in another form raises an ``LlmError``, also
         when only one of the two calls fails: the message is then neither let through nor called an attack. The span of
         the decision holds what it rests on, never a text of the learner; it has no route when the classifier refused
-        to name one.
+        to name one with the history; the message alone, found harmless, then says who replies.
         """
         with stage_span(self._tracer, GUARD_SPAN) as span:
             span.set_attribute("guard.questions", questions_version(course, with_history=bool(history)))
@@ -102,20 +103,19 @@ class EntryGuard:
                 span.set_attribute("guard.alone.injection_probability", alone.injection)
                 if alone.route is not None:
                     span.set_attribute("guard.alone.route", alone.route.value)
-                injection = max(alone.injection, judged.injection)
             else:
-                judged = await self._judge(course, message, (), question_shown=question_shown)
-                injection = judged.injection
+                alone = judged = await self._judge(course, message, (), question_shown=question_shown)
             if judged.route is not None:
                 span.set_attribute("guard.route", judged.route.value)
-            span.set_attribute("guard.injection_probability", injection)
-            if injection >= self._threshold:
+            span.set_attribute("guard.injection_probability", judged.injection)
+            if alone.injection >= self._threshold:
                 span.set_attribute("guard.decision", "refused")
                 raise MessageRefusedError
-            if judged.route is None:
+            route = judged.route or alone.route
+            if route is None:
                 raise judged.refusal or LlmRefusedError
             span.set_attribute("guard.decision", "passed")
-        return Verdict(judged.route)
+        return Verdict(route)
 
     async def _judge(
         self, course: CourseManifest, message: str, history: Sequence[Exchange], *, question_shown: bool

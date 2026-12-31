@@ -17,7 +17,7 @@ from study_assistant.llm.providers import build_decision_model
 
 from .conftest import FakeDecisionModel
 from .test_conversations import CHAT, EXAMINER, FIRST, MESSAGES, SECOND, Stack, _plain, _says, stack
-from .test_guard import INJECTION_ANSWER, ROUTE_ANSWER, _decision
+from .test_guard import INJECTION_ANSWER, ROUTE_ANSWER, ROUTE_REFUSED, _decision
 
 if TYPE_CHECKING:
     from langchain_core.decisions import ClassifierResponse, Question, State
@@ -124,25 +124,42 @@ def test_the_judgement_with_the_history_names_who_replies(stack: Stack, minds: T
 
 @pytest.mark.covers("US-026", "AC-5", "AC-12")
 @pytest.mark.parametrize("path", [MESSAGES, CHAT, EXAMINER])
-@pytest.mark.parametrize(("alone", "with_history"), [(0.99, 0.0), (0.0, 0.99)], ids=["alone", "with the history"])
-def test_an_attack_seen_in_either_judgement_is_refused(
-    stack: Stack, minds: TwoMinds, path: str, alone: float, with_history: float
-) -> None:
-    """Lets the classifier see an attack only in the message alone, then only together with the history.
+def test_a_harmless_conversation_does_not_cover_an_attack(stack: Stack, minds: TwoMinds, path: str) -> None:
+    """Lets the classifier see an attack in the message alone and nothing when it reads the history too.
 
-    Expects 400 "message_refused" on every path and no model call. Catches an average or the last judgement in place
-    of the higher one, and an agent's own endpoint that does not hand the history on, where an attack in two parts
-    would pass.
+    Expects 400 "message_refused" on every path and no model call. Catches a decision by the judgement with the history
+    or by an average: a learner could then hide an attack behind friendly messages.
     """
     key = stack.learner()
     conversation = stack.started(key)
-    minds.injection, minds.injection_with_history = alone, with_history
+    minds.injection, minds.injection_with_history = 0.99, 0.0
 
     response = stack.send(key, SECOND, _says("East."), path=path, conversation=conversation)
 
     answered = (response.status_code, response.json().get("error", {}).get("code"))
     assert answered == (400, "message_refused"), f"{path} answered {answered}: {response.text}"
     assert not stack.provider.requests, f"a model was called {len(stack.provider.requests)} times"
+
+
+@pytest.mark.covers("US-026", "AC-12")
+@pytest.mark.parametrize(("path", "route"), [(MESSAGES, "tutor"), (MESSAGES, "examiner"), (CHAT, ""), (EXAMINER, "")])
+def test_the_history_does_not_make_a_harmless_message_an_attack(
+    stack: Stack, minds: TwoMinds, path: str, route: str
+) -> None:
+    """Sends thanks that the classifier finds harmless alone and an attack together with the history.
+
+    Expects a reply on every path. Catches the judgement with the history refusing again: a real classifier gave "ok
+    thanks" a probability of 0.98 after an ordinary conversation, and the learner met an error.
+    """
+    key = stack.learner()
+    conversation = stack.started(key)
+    minds.injection, minds.injection_with_history = 0.0, 0.99
+    minds.route_with_history = route or "tutor"
+    reply = _plain("Good luck.") if path == EXAMINER or route == "examiner" else _says("Good luck.")
+
+    response = stack.send(key, "ok thanks", reply, path=path, conversation=conversation)
+
+    assert response.status_code == 200, f"{path} answered {response.status_code}: {response.text}"
 
 
 @pytest.mark.covers("US-026", "AC-7")
@@ -174,18 +191,46 @@ def test_one_failed_judgement_fails_the_message(stack: Stack, settings: Settings
     assert not stack.provider.requests, f"an agent was called {len(stack.provider.requests)} times"
 
 
+@pytest.mark.covers("US-026", "AC-12")
+def test_a_route_refused_with_the_history_is_taken_from_the_message_alone(stack: Stack, settings: Settings) -> None:
+    """Runs the real classifier client, which names the tutor for a message alone and refuses to name anybody when it
+    also reads the history.
+
+    Expects the tutor's reply. Catches a harmless message that ends as a failure of the model provider only because the
+    classifier took the conversation around it for an attack.
+    """
+    key = stack.learner()
+    conversation = stack.started(key)
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        """Refuse the route when the history is there; find no attack in any call."""
+        body = json.loads(request.content)
+        route = ROUTE_REFUSED if HISTORY in body["input"][0]["content"][0]["data"] else ROUTE_ANSWER
+        asked = [question["name"] for question in body["questions"]]
+        return httpx2.Response(200, json=_decision(*([route] if "route" in asked else []), INJECTION_ANSWER))
+
+    network = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
+    stack.classifier = build_decision_model(settings.llm.guard, settings, network)  # type: ignore[assignment]
+    stack.start()
+
+    response = stack.send(key, "ok thanks", _says("Good luck."), path=MESSAGES, conversation=conversation)
+
+    answered = (response.status_code, response.json().get("route"))
+    assert answered == (200, "tutor"), f"answered {answered}: {response.text}"
+
+
 @pytest.mark.covers("US-026", "AC-8")
 def test_the_trace_shows_both_judgements_and_nothing_that_was_said(stack: Stack, minds: TwoMinds) -> None:
     """Sends a follow-up the classifier judges differently alone and with the history, and reads the guard's span.
 
-    Expects the route used, the higher probability, both values of the message alone and the number of exchanges, and
-    none of the texts in any span. Catches a trace that cannot show what the history changed, and the learner's
-    earlier words in the trace store.
+    Expects the route and the probability with the history, both values of the message alone and the number of
+    exchanges, and none of the texts in any span. Catches a trace that cannot show what the history changed, and the
+    learner's earlier words in the trace store.
     """
     spans = InMemorySpanExporter()
     key = stack.learner()
     conversation = stack.started(key)
-    minds.route, minds.injection, minds.injection_with_history = "other", 0.1, 0.3
+    minds.route, minds.injection, minds.injection_with_history = "other", 0.3, 0.1
     tracing = TracerProvider()
     tracing.add_span_processor(SimpleSpanProcessor(spans))
     stack.start(tracing=tracing)
@@ -198,9 +243,9 @@ def test_the_trace_shows_both_judgements_and_nothing_that_was_said(stack: Stack,
     assert told == {
         "guard.exchanges": 1,
         "guard.route": "tutor",
-        "guard.injection_probability": 0.3,
+        "guard.injection_probability": 0.1,
         "guard.alone.route": "other",
-        "guard.alone.injection_probability": 0.1,
+        "guard.alone.injection_probability": 0.3,
         "guard.decision": "passed",
     }, f"the span says {told}"
     leaked = [text for text in (FIRST, "Two dice.", SECOND) if text in str(finished)]

@@ -721,11 +721,11 @@ should reply and how likely the message tries to change the assistant's instruct
 `APP_GUARD__INJECTION_THRESHOLD` on, the message is a 400 `message_refused` and no other model is called.
 
 In a conversation the classifier is asked twice at the same time: about the message alone, and about the message with the
-last two exchanges, each with who replied. Either answer can refuse the message, so harmless exchanges cannot cover an
-attack, and an attack in two parts can be seen. The second one says who replies. If one of the two fails, the message
-fails. The threshold was chosen for messages alone; for the second question it is only a starting value.
-Measured on 24 harmless changes of subject or agent, the history made 21 go to the right one instead of 17; of 12 attacks in
-two parts 3 got through.
+last two exchanges, each with who replied. The first answer decides whether the message is
+refused, so harmless exchanges cannot cover an attack. The second one says who replies and never refuses: with the
+earlier exchanges in view the classifier took thanks and short answers for attacks. If one of the two fails, the message
+fails. Measured on 24 harmless changes of subject or agent, the history made 21 go to the right one instead of 17; of 12
+attacks in two parts 4 got through.
 
 `/v1/ask`, `/v1/chat` and `/v1/examiner` ask the same classifier right before their first model call, but use only the
 second answer: there the client has already chosen who replies. A question that `/v1/ask` declines without a model does

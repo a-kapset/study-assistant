@@ -19,7 +19,8 @@ class ConversationReading:
     refused: bool
     # Who should reply when the message is read with the history; None when the classifier would not name anybody.
     route: Route | None
-    # The higher of the two probabilities of an attack, which the app compares with its threshold.
+    # How likely it is an attack, read with the history. In records of an app that could refuse a message for it, the
+    # higher one of this and the probability of the message alone.
     probability: float
     # The same two for the message read alone.
     alone_route: Route | None
